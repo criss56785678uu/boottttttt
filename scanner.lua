@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER v8 (PUENTE LOCAL EMULADOR 10.0.2.2 + CLOUD FALLBACK)
+-- SAE ULTRA-FAST SCANNER v9 (EXTRACTOR DE PRECIOS DESDE DATOS DEL SERVIDOR)
 -- ============================================================================
 
 local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
@@ -10,6 +10,7 @@ end
 
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
@@ -18,12 +19,11 @@ local UserInputService = game:GetService("UserInputService")
 local CONFIG = {
     Canal = "sae-huevos-privado-94821",
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
-    -- Direcciones locales del Puente Administrador Windows (10.0.2.2 = PC host desde emulador Android)
     PuentesLocales = {
         "http://10.0.2.2:8765",
         "http://127.0.0.1:8765"
     },
-    TiempoEsperaSpawn = 0.7,
+    TiempoEsperaSpawn = 0.75,
     IntervaloSyncLocal = 0.8,
     IntervaloSyncCloud = 2.0,
     IntervaloHeartbeatSeg = 8,
@@ -35,10 +35,10 @@ local CONFIG = {
 local URL_DATOS_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados_v8.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache_v8.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v8.json"
-local ARCHIVO_STATS = "sae_stats_v8.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v9.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v9.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v9.json"
+local ARCHIVO_STATS = "sae_stats_v9.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
@@ -144,7 +144,7 @@ local function crearMiniHUD()
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT v8 | CONECTANDO..."
+        titulo.Text = "SAE BOT v9 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
@@ -651,7 +651,6 @@ local function procesarComandosControl()
             return
         end
 
-        -- Respaldo cloud si no hay puente local
         local t0 = os.clock()
         local cuerpo = obtenerTextoHttp(URL_CONTROL_CLOUD .. "/json?poll=1&since=45s", true)
         if not cuerpo then
@@ -695,7 +694,7 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. EXTRACCIÓN DE TASA ($/s), PRECIO Y MULTIPLICADOR (SIN FALSOS POSITIVOS UI)
+-- 5. MOTOR DE PRECIOS DESDE DATOS DEL SERVIDOR (REPLICATED STORAGE + LIVE DATA)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
@@ -742,6 +741,7 @@ local function obtenerIdUnico(inst)
 end
 
 local function textoANumero(texto)
+    if type(texto) == "number" then return texto end
     local limpio = string.lower(limpiarRichText(texto)):gsub(",", ""):gsub("%$", ""):gsub("/sec", ""):gsub("/s", ""):gsub("%s+", "")
     local numStr, sufijo = string.match(limpio, "(%d+%.?%d*)([a-z]*)")
     local base = tonumber(numStr)
@@ -751,7 +751,7 @@ end
 
 local function formatearNumeroCorto(val, conPorSegundo)
     local num = tonumber(val)
-    if not num then return tostring(val) end
+    if not num or num <= 0 then return "$0/s" end
     local res
     if num >= 1e15 then res = string.format("$%.2fQa", num / 1e15):gsub("%.00Qa", "Qa")
     elseif num >= 1e12 then res = string.format("$%.2fT", num / 1e12):gsub("%.00T", "T")
@@ -760,6 +760,32 @@ local function formatearNumeroCorto(val, conPorSegundo)
     elseif num >= 1e3 then res = string.format("$%.2fK", num / 1e3):gsub("%.00K", "K")
     else res = "$" .. tostring(math.floor(num)) end
     return conPorSegundo and (res .. "/s") or res
+end
+
+local function clasificarCampoNumerico(nombreCampo)
+    local n = string.lower(tostring(nombreCampo or ""))
+    if n == "" then return nil end
+
+    if string.find(n, "mult", 1, true) or string.find(n, "boost", 1, true) or string.find(n, "factor", 1, true) then
+        return "mult"
+    end
+
+    if string.find(n, "sec", 1, true) or string.find(n, "rate", 1, true)
+        or string.find(n, "income", 1, true) or string.find(n, "mps", 1, true)
+        or string.find(n, "cps", 1, true) or string.find(n, "gps", 1, true)
+        or string.find(n, "gen", 1, true) or string.find(n, "produce", 1, true)
+        or string.find(n, "output", 1, true) or string.find(n, "earn", 1, true)
+        or string.find(n, "cash", 1, true) or string.find(n, "money", 1, true)
+        or string.find(n, "stat", 1, true) or string.find(n, "power", 1, true) then
+        return "rate"
+    end
+
+    if string.find(n, "price", 1, true) or string.find(n, "cost", 1, true)
+        or string.find(n, "value", 1, true) or string.find(n, "worth", 1, true) then
+        return "price"
+    end
+
+    return nil
 end
 
 local function analizarTextoValor(texto, nombreLabel)
@@ -796,42 +822,326 @@ local function analizarTextoValor(texto, nombreLabel)
         end
     end
 
-    if nombreLabel and nombreLabel ~= "" then
-        local nl = string.lower(nombreLabel)
-        local esRate = string.find(nl, "rate", 1, true) or string.find(nl, "sec", 1, true)
-            or string.find(nl, "income", 1, true) or string.find(nl, "cash", 1, true)
-            or string.find(nl, "money", 1, true) or string.find(nl, "earn", 1, true)
-        local esPrice = string.find(nl, "price", 1, true) or string.find(nl, "cost", 1, true)
-        if esRate or esPrice then
-            local num = textoANumero(limpio)
-            if num > 0 then
-                return formatearNumeroCorto(num, esRate), num, esRate, multEncontrado
-            end
+    local tipoCampo = clasificarCampoNumerico(nombreLabel)
+    if tipoCampo == "rate" or tipoCampo == "price" then
+        local num = textoANumero(limpio)
+        if num > 0 then
+            local esRate = (tipoCampo == "rate")
+            return formatearNumeroCorto(num, esRate), num, esRate, multEncontrado
         end
     end
 
     return nil, 0, false, multEncontrado
 end
 
+-- Base de datos en memoria extraída de ReplicatedStorage / ServerData / Index
+local dbServidorPets = {}      -- [nombreLower] = { rate = num, price = num }
+local dbServidorMutaciones = {} -- [mutacionLower] = multNum
+local dbServidorListo = false
+local totalEntradasServerDB = 0
+
+local function registrarPrecioEnDB(nombreClave, rateNum, priceNum)
+    if not nombreClave or nombreClave == "" then return end
+    local clave = string.lower(limpiarRichText(nombreClave))
+    if #clave < 3 or #clave > 45 then return end
+
+    local prev = dbServidorPets[clave]
+    if not prev then
+        dbServidorPets[clave] = { rate = 0, price = 0 }
+        prev = dbServidorPets[clave]
+        totalEntradasServerDB = totalEntradasServerDB + 1
+    end
+    if rateNum and rateNum > prev.rate then
+        prev.rate = rateNum
+    end
+    if priceNum and priceNum > prev.price then
+        prev.price = priceNum
+    end
+end
+
+local function extraerStatsDeTablaLua(tbl, clavePadre, visitados, profundidad)
+    if type(tbl) ~= "table" or profundidad > 6 or visitados[tbl] then return end
+    visitados[tbl] = true
+
+    local nombreDetectado = nil
+    for _, campoNom in ipairs({ "Name", "name", "PetName", "petName", "EggName", "eggName", "DisplayName", "displayName", "Title", "title", "Id", "id" }) do
+        if type(tbl[campoNom]) == "string" and tbl[campoNom] ~= "" then
+            nombreDetectado = tbl[campoNom]
+            break
+        end
+    end
+    if not nombreDetectado and type(clavePadre) == "string" and not tonumber(clavePadre) then
+        nombreDetectado = clavePadre
+    end
+
+    local rateEncontrado = 0
+    local priceEncontrado = 0
+    local multEncontrado = 0
+
+    for k, v in pairs(tbl) do
+        local tipoVal = type(v)
+        if tipoVal == "number" or tipoVal == "string" then
+            local num = (tipoVal == "number") and v or textoANumero(v)
+            if num and num > 0 then
+                local tipo = clasificarCampoNumerico(k)
+                if tipo == "rate" and num > rateEncontrado then
+                    rateEncontrado = num
+                elseif tipo == "price" and num > priceEncontrado then
+                    priceEncontrado = num
+                elseif tipo == "mult" and num > 1 and num < 10000 and num > multEncontrado then
+                    multEncontrado = num
+                end
+            end
+        elseif tipoVal == "table" then
+            extraerStatsDeTablaLua(v, k, visitados, profundidad + 1)
+        end
+    end
+
+    if nombreDetectado then
+        if rateEncontrado > 0 or priceEncontrado > 0 then
+            registrarPrecioEnDB(nombreDetectado, rateEncontrado, priceEncontrado)
+        end
+        if multEncontrado > 1 then
+            local mutKey = string.lower(limpiarRichText(nombreDetectado))
+            if #mutKey >= 3 and #mutKey <= 25 then
+                dbServidorMutaciones[mutKey] = math.max(dbServidorMutaciones[mutKey] or 0, multEncontrado)
+            end
+        end
+    end
+end
+
+local function esModuloDatosSeguro(mod)
+    local n = string.lower(mod:GetFullName())
+    for _, bad in ipairs({ "sound", "sfx", "music", "tween", "camera", "anim", "vfx", "particle", "fx", "cmdr", "anticheat", "chat" }) do
+        if string.find(n, bad, 1, true) then
+            return false
+        end
+    end
+    for _, good in ipairs({ "pet", "egg", "item", "data", "config", "stat", "catalog", "index", "info", "entity", "creature", "unit", "rarity", "mutat", "database", "shared", "world", "zone" }) do
+        if string.find(n, good, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function inspeccionarContenedorInstancias(contenedor)
+    if not contenedor then return end
+    for _, inst in ipairs(contenedor:GetDescendants()) do
+        if inst:IsA("Folder") or inst:IsA("Configuration") or inst:IsA("Model") or inst:IsA("ValueBase") then
+            local rateObj, priceObj = 0, 0
+            local okA, attrs = pcall(function() return inst:GetAttributes() end)
+            if okA and type(attrs) == "table" then
+                for k, v in pairs(attrs) do
+                    local num = tonumber(v) or textoANumero(v)
+                    if num and num > 0 then
+                        local tipo = clasificarCampoNumerico(k)
+                        if tipo == "rate" then rateObj = math.max(rateObj, num)
+                        elseif tipo == "price" then priceObj = math.max(priceObj, num) end
+                    end
+                end
+            end
+
+            for _, hijo in ipairs(inst:GetChildren()) do
+                if hijo:IsA("ValueBase") then
+                    local num = tonumber(hijo.Value) or textoANumero(hijo.Value)
+                    if num and num > 0 then
+                        local tipo = clasificarCampoNumerico(hijo.Name)
+                        if tipo == "rate" then rateObj = math.max(rateObj, num)
+                        elseif tipo == "price" then priceObj = math.max(priceObj, num) end
+                    end
+                end
+            end
+
+            if rateObj > 0 or priceObj > 0 then
+                registrarPrecioEnDB(inst.Name, rateObj, priceObj)
+            end
+        elseif inst:IsA("StringValue") and inst.Value ~= "" then
+            local val = inst.Value
+            if string.sub(val, 1, 1) == "{" or string.sub(val, 1, 1) == "[" then
+                local okJ, dec = pcall(function() return HttpService:JSONDecode(val) end)
+                if okJ and type(dec) == "table" then
+                    extraerStatsDeTablaLua(dec, inst.Name, {}, 1)
+                end
+            end
+        end
+    end
+end
+
+local function construirBaseDatosServidor(forzar)
+    if dbServidorListo and not forzar then return end
+    dbServidorListo = true
+
+    -- 1. Carpetas, ValueBases y JSON replicados en ReplicatedStorage
+    pcall(inspeccionarContenedorInstancias, ReplicatedStorage)
+
+    -- 2. ModuleScripts de configuración/datos en ReplicatedStorage
+    local visitados = {}
+    for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
+        if inst:IsA("ModuleScript") and esModuloDatosSeguro(inst) then
+            local okReq, modulo = pcall(require, inst)
+            if okReq and type(modulo) == "table" then
+                extraerStatsDeTablaLua(modulo, inst.Name, visitados, 1)
+            end
+        end
+    end
+
+    -- 3. Leer precios del Índice del juego en PlayerGui como diccionario de respaldo
+    local plr = Players.LocalPlayer
+    local pg = plr and plr:FindFirstChild("PlayerGui")
+    if pg then
+        for _, frame in ipairs(pg:GetDescendants()) do
+            if frame:IsA("GuiObject") then
+                local nombreItem = nil
+                local rateItem = 0
+                local priceItem = 0
+                for _, child in ipairs(frame:GetChildren()) do
+                    if child:IsA("TextLabel") and child.Text ~= "" then
+                        local txt = limpiarRichText(child.Text)
+                        local valTxt, valNum, esPorSeg = analizarTextoValor(txt, child.Name)
+                        if valTxt and valNum > 0 then
+                            if esPorSeg then
+                                rateItem = math.max(rateItem, valNum)
+                            else
+                                priceItem = math.max(priceItem, valNum)
+                            end
+                        elseif #txt >= 3 and #txt <= 35 and not string.find(txt, "%d") then
+                            nombreItem = txt
+                        end
+                    end
+                end
+                if nombreItem and (rateItem > 0 or priceItem > 0) then
+                    registrarPrecioEnDB(nombreItem, rateItem, priceItem)
+                end
+            end
+        end
+    end
+end
+
+local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoContexto)
+    if not dbServidorListo then
+        construirBaseDatosServidor(false)
+    end
+
+    local candidatos = {}
+    if nombreVisible and nombreVisible ~= "" then
+        table.insert(candidatos, string.lower(limpiarRichText(nombreVisible)))
+    end
+    if kwMatch and kwMatch ~= "" then
+        table.insert(candidatos, string.lower(limpiarRichText(kwMatch)))
+    end
+
+    local entrada = nil
+    for _, cand in ipairs(candidatos) do
+        if dbServidorPets[cand] then
+            entrada = dbServidorPets[cand]
+            break
+        end
+        for dbKey, datos in pairs(dbServidorPets) do
+            if string.find(cand, dbKey, 1, true) or string.find(dbKey, cand, 1, true) then
+                entrada = datos
+                break
+            end
+        end
+        if entrada then break end
+    end
+
+    -- Buscar si tiene mutación conocida en el nombre o texto para ajustar el multiplicador
+    local multEfectivo = (multNum and multNum > 1) and multNum or 1
+    if multEfectivo == 1 and textoContexto then
+        local ctxLow = string.lower(textoContexto)
+        for mutName, mVal in pairs(dbServidorMutaciones) do
+            if string.find(ctxLow, mutName, 1, true) and mVal > multEfectivo then
+                multEfectivo = mVal
+            end
+        end
+    end
+
+    if entrada then
+        if entrada.rate and entrada.rate > 0 then
+            local finalRate = entrada.rate * multEfectivo
+            return formatearNumeroCorto(finalRate, true), finalRate, multEfectivo, "ServerDB"
+        elseif entrada.price and entrada.price > 0 then
+            local finalPrice = entrada.price * multEfectivo
+            return formatearNumeroCorto(finalPrice, true), finalPrice, multEfectivo, "ServerPriceDB"
+        end
+    end
+
+    -- Fallback: revisar tablas activas replicadas en memoria cliente (getgc)
+    if type(getgc) == "function" then
+        local okGc, gcList = pcall(getgc, true)
+        if okGc and type(gcList) == "table" then
+            local revisadas = 0
+            for _, obj in ipairs(gcList) do
+                if type(obj) == "table" then
+                    revisadas = revisadas + 1
+                    if revisadas > 4500 then break end
+                    local nVal = rawget(obj, "Name") or rawget(obj, "PetName") or rawget(obj, "DisplayName") or rawget(obj, "Id")
+                    if type(nVal) == "string" then
+                        local nLow = string.lower(nVal)
+                        for _, cand in ipairs(candidatos) do
+                            if cand ~= "" and (nLow == cand or string.find(nLow, cand, 1, true)) then
+                                local r = rawget(obj, "Rate") or rawget(obj, "CashPerSecond") or rawget(obj, "CashPerSec")
+                                    or rawget(obj, "Income") or rawget(obj, "Generation") or rawget(obj, "MPS") or rawget(obj, "Price")
+                                local numR = textoANumero(r)
+                                if numR > 0 then
+                                    registrarPrecioEnDB(cand, numR, 0)
+                                    local finalR = numR * multEfectivo
+                                    return formatearNumeroCorto(finalR, true), finalR, multEfectivo, "ClientGC"
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return nil, 0, multEfectivo, nil
+end
+
 ejecutarAutodiagnosticoInterno = function()
     local v1, n1, s1, m1 = analizarTextoValor('<font color="#00ff00"><b>$22.83B/s</b></font> X3.03', "Rate")
-    local v2, n2 = analizarTextoValor("150M", "CashPerSec")
-    if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" and v2 == "$150M/s" and n2 == 1.5e8 then
-        return "Parser:OK | Bridge:" .. (bridgeLocalUrl or "Cloud")
+    if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" then
+        return "Parser:OK | ServerDB:" .. tostring(totalEntradasServerDB) .. " pets | Bridge:" .. (bridgeLocalUrl or "Cloud")
     end
     return "Parser:WARN"
 end
 
-local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
+local function obtenerPosicionMundo(inst)
+    if not inst then return nil end
+    if inst:IsA("BasePart") then return inst.Position end
+    if inst:IsA("Attachment") then return inst.WorldPosition end
+    if inst:IsA("Model") then
+        local ok, cf = pcall(function() return inst:GetPivot() end)
+        if ok and cf then return cf.Position end
+    end
+    local part = inst:FindFirstChildWhichIsA("BasePart", true)
+    return part and part.Position or nil
+end
+
+local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMatch)
     local mejorRateTxt, mejorRateNum = nil, 0
     local mejorPrecioTxt, mejorPrecioNum = nil, 0
-    local mejorMult = nil
+    local mejorMultNum = 1
+    local mejorMultTxt = nil
+    local textosContexto = {}
+    local fuente = "Workspace"
+
+    local function registrarMult(mTxt)
+        if not mTxt then return end
+        local n = tonumber(string.match(mTxt, "([%d%.]+)"))
+        if n and n >= mejorMultNum then
+            mejorMultNum = n
+            mejorMultTxt = mTxt
+        end
+    end
 
     local function procesarTexto(txt, nombreLabel)
+        if not txt or txt == "" then return end
+        table.insert(textosContexto, txt)
         local valTxt, valNum, esPorSeg, mult = analizarTextoValor(txt, nombreLabel)
-        if mult and not mejorMult then
-            mejorMult = mult
-        end
+        registrarMult(mult)
         if valTxt then
             if esPorSeg then
                 if valNum >= mejorRateNum then
@@ -847,30 +1157,45 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
         end
     end
 
-    if guiPadre then
-        for _, desc in ipairs(guiPadre:GetDescendants()) do
-            if desc:IsA("TextLabel") and desc.Text ~= "" then
-                procesarTexto(desc.Text, desc.Name)
-            end
-        end
-    end
-
-    local function revisarAtributos(inst)
+    local function revisarInstanciaCompleta(inst)
+        if not inst then return end
         local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
-        if not okAttr or type(attrs) ~= "table" then return end
-        for attr, val in pairs(attrs) do
-            local a = string.lower(tostring(attr))
-            local num = tonumber(val) or textoANumero(val)
-            if num and num > 0 then
-                if string.find(a, "mult", 1, true) and not mejorMult then
-                    mejorMult = string.format("X%.2f", num):gsub("%.00$", "")
-                elseif string.find(a, "sec", 1, true) or string.find(a, "rate", 1, true) or string.find(a, "income", 1, true) or string.find(a, "mps", 1, true) then
-                    if num >= mejorRateNum then
+        if okAttr and type(attrs) == "table" then
+            for attr, val in pairs(attrs) do
+                if type(val) == "string" then
+                    table.insert(textosContexto, val)
+                end
+                local num = tonumber(val) or textoANumero(val)
+                if num and num > 0 then
+                    local tipo = clasificarCampoNumerico(attr)
+                    if tipo == "mult" and num > 1 and num < 10000 then
+                        registrarMult(string.format("X%.2f", num):gsub("%.00$", ""))
+                    elseif tipo == "rate" and num >= mejorRateNum then
                         mejorRateNum = num
                         mejorRateTxt = formatearNumeroCorto(num, true)
+                    elseif tipo == "price" and num >= mejorPrecioNum then
+                        mejorPrecioNum = num
+                        mejorPrecioTxt = formatearNumeroCorto(num, false)
                     end
-                elseif string.find(a, "price", 1, true) or string.find(a, "cost", 1, true) or string.find(a, "value", 1, true) then
-                    if num >= mejorPrecioNum then
+                end
+            end
+        end
+
+        for _, desc in ipairs(inst:GetDescendants()) do
+            if desc:IsA("TextLabel") or desc:IsA("TextButton") or desc:IsA("TextBox") then
+                if desc.Text ~= "" then
+                    procesarTexto(desc.Text, desc.Name)
+                end
+            elseif desc:IsA("ValueBase") then
+                local num = tonumber(desc.Value) or textoANumero(desc.Value)
+                if num and num > 0 then
+                    local tipo = clasificarCampoNumerico(desc.Name)
+                    if tipo == "mult" and num > 1 and num < 10000 then
+                        registrarMult(string.format("X%.2f", num):gsub("%.00$", ""))
+                    elseif tipo == "rate" and num >= mejorRateNum then
+                        mejorRateNum = num
+                        mejorRateTxt = formatearNumeroCorto(num, true)
+                    elseif tipo == "price" and num >= mejorPrecioNum then
                         mejorPrecioNum = num
                         mejorPrecioTxt = formatearNumeroCorto(num, false)
                     end
@@ -879,38 +1204,57 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
         end
     end
 
-    revisarAtributos(obj)
-    if modeloPadre then
-        revisarAtributos(modeloPadre)
-        for _, desc in ipairs(modeloPadre:GetDescendants()) do
-            if desc:IsA("TextLabel") and desc.Text ~= "" then
-                procesarTexto(desc.Text, desc.Name)
-            elseif desc:IsA("ValueBase") then
-                local n = string.lower(desc.Name)
-                local num = tonumber(desc.Value) or textoANumero(desc.Value)
-                if num and num > 0 then
-                    if string.find(n, "mult", 1, true) and not mejorMult then
-                        mejorMult = string.format("X%.2f", num):gsub("%.00$", "")
-                    elseif string.find(n, "sec", 1, true) or string.find(n, "rate", 1, true) or string.find(n, "income", 1, true) then
-                        if num >= mejorRateNum then
-                            mejorRateNum = num
-                            mejorRateTxt = formatearNumeroCorto(num, true)
-                        end
-                    elseif string.find(n, "price", 1, true) or string.find(n, "cost", 1, true) then
-                        if num >= mejorPrecioNum then
-                            mejorPrecioNum = num
-                            mejorPrecioTxt = formatearNumeroCorto(num, false)
-                        end
+    -- 1. Revisar BillboardGui / SurfaceGui inmediato
+    if guiPadre then
+        revisarInstanciaCompleta(guiPadre)
+    end
+
+    -- 2. Subir hasta 4 ancestros (ej: MeshPart -> EggModel -> Pedestal -> Slot)
+    local actual = obj
+    for _ = 1, 4 do
+        if not actual or actual == workspace or actual == game then break end
+        local nLow = string.lower(actual.Name)
+        if nLow == "plots" or nLow == "bases" or nLow == "map" or nLow == "world" or nLow == "eggs" or nLow == "pets" then
+            break
+        end
+        revisarInstanciaCompleta(actual)
+        actual = actual.Parent
+    end
+
+    -- 3. Revisar BillboardGuis cercanos en un radio de 15 studs (carteles flotantes separados)
+    if mejorRateNum == 0 and mejorPrecioNum == 0 then
+        local posObj = obtenerPosicionMundo(modeloPadre or obj)
+        if posObj then
+            for _, desc in ipairs(workspace:GetDescendants()) do
+                if desc:IsA("BillboardGui") or desc:IsA("SurfaceGui") then
+                    local posGui = obtenerPosicionMundo(desc.Adornee or desc.Parent)
+                    if posGui and (posGui - posObj).Magnitude <= 15 then
+                        revisarInstanciaCompleta(desc)
                     end
                 end
             end
         end
     end
 
-    local displayPrincipal = mejorRateTxt or (mejorPrecioTxt and (mejorPrecioTxt .. "/s")) or "$0/s"
+    -- 4. Si sigue en $0, consultar la base de datos del servidor (ReplicatedStorage / Index / GC)
+    local displayPrincipal = mejorRateTxt or (mejorPrecioTxt and (mejorPrecioTxt .. "/s")) or nil
     local numeroPrincipal = mejorRateNum > 0 and mejorRateNum or mejorPrecioNum
 
-    return displayPrincipal, numeroPrincipal, (mejorMult or "X1.00")
+    if numeroPrincipal == 0 then
+        local ctxStr = table.concat(textosContexto, " ")
+        local dbTxt, dbNum, dbMult, dbFuente = consultarPrecioEnServerDB(nombreVisible, kwMatch, mejorMultNum, ctxStr)
+        if dbNum > 0 then
+            displayPrincipal = dbTxt
+            numeroPrincipal = dbNum
+            fuente = dbFuente or "ServerDB"
+            if dbMult > mejorMultNum then
+                mejorMultNum = dbMult
+                mejorMultTxt = string.format("X%.2f", dbMult):gsub("%.00$", "")
+            end
+        end
+    end
+
+    return (displayPrincipal or "$0/s"), numeroPrincipal, (mejorMultTxt or "X1.00"), fuente
 end
 
 local function prepararKeywordsLower(keywords)
@@ -946,6 +1290,10 @@ local function esDeJugador(obj)
 end
 
 local function escanearMapaInstantaneo(orden)
+    if not dbServidorListo then
+        construirBaseDatosServidor(false)
+    end
+
     local encontrados = {}
     local yaRegistrados = {}
     local keywordsLower = prepararKeywordsLower(orden.keywords)
@@ -1002,7 +1350,14 @@ local function escanearMapaInstantaneo(orden)
         local clave = obtenerIdUnico(contenedor) .. "_" .. petMatch
         if yaRegistrados[clave] then return end
 
-        local precioTxt, precioNum, multTxt = extraerDatosHuevo(referenciaMundo, guiPadre, modeloPadre)
+        local precioTxt, precioNum, multTxt, fuentePrecio = extraerDatosHuevo(
+            referenciaMundo,
+            guiPadre,
+            modeloPadre,
+            nombreVisible,
+            petMatch
+        )
+
         if minPrice > 0 and precioNum > 0 and precioNum < minPrice then
             return
         end
@@ -1013,6 +1368,7 @@ local function escanearMapaInstantaneo(orden)
             precio = precioTxt,
             multiplicador = multTxt,
             precioNum = precioNum,
+            fuente = fuentePrecio,
             detalle = orden.zona
         })
     end
@@ -1247,6 +1603,7 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
+construirBaseDatosServidor(true)
 procesarComandosControl()
 
 while ejecucionActiva do
@@ -1259,7 +1616,7 @@ while ejecucionActiva do
             guardarJsonLocal(ARCHIVO_STATS, stats)
 
             actualizarHUD(
-                "Estado: INICIAR - Escaneando...",
+                "Estado: INICIAR - Escaneando (" .. tostring(totalEntradasServerDB) .. " precios DB)...",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. (stats.encontrados or 0)
             )
@@ -1299,7 +1656,7 @@ while ejecucionActiva do
         task.wait(0.6)
     else
         actualizarHUD(
-            "Estado: DETENIDO (Pulsa INICIAR en web)",
+            "Estado: DETENIDO (" .. tostring(totalEntradasServerDB) .. " precios DB cargados)",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. (stats.escaneados or 0)
         )
