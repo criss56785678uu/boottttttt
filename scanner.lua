@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE BOT SCANNER (OPTIMIZADO PARA ANDROID / EMULADOR Y PC)
+-- SAE ULTRA-FAST SCANNER (PRECIO INSTANTÁNEO + SYNC EN SEGUNDO PLANO + SIN 3D)
 -- ============================================================================
 
 local HttpService = game:GetService("HttpService")
@@ -10,13 +10,13 @@ local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
 
 local CONFIG = {
-    Canal = "sae-huevos-privado-94821", -- Debe coincidir con CANAL en index.html
+    Canal = "sae-huevos-privado-94821", -- Debe coincidir con el canal en index.html
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
-    TiempoEscaneo = 1.5,
-    IntervaloSync = 0.8,
-    MaxHistorial = 150,
+    TiempoEsperaSpawn = 0.65,           -- Escaneo ultrarrápido (si ya cargó, es instantáneo)
+    IntervaloSyncBg = 0.6,              -- Sincronización en hilo paralelo sin frenar el bot
+    MaxHistorial = 160,
     MaxPaginasAPI = 4,
-    CacheServidoresSeg = 90
+    CacheServidoresSeg = 120
 }
 
 local URL_DATOS = "https://ntfy.sh/" .. CONFIG.Canal
@@ -29,10 +29,17 @@ local ARCHIVO_STATS = "sae_stats.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
+local ejecucionActiva = true
 
--- 1. PANTALLA BLANCA INMEDIATA (ANTES DE CUALQUIER PETICIÓN)
+-- ============================================================================
+-- 1. PANTALLA BLANCA INMEDIATA Y APAGADO DE 3D
+-- ============================================================================
 local uiLabels = {}
 local function crearPantallaBlanca()
+    local viejo = (type(gethui) == "function" and gethui():FindFirstChild("SAE_PantallaBlanca"))
+        or CoreGui:FindFirstChild("SAE_PantallaBlanca")
+    if viejo then pcall(function() viejo:Destroy() end) end
+
     local gui = Instance.new("ScreenGui")
     gui.Name = "SAE_PantallaBlanca"
     gui.IgnoreGuiInset = true
@@ -41,7 +48,6 @@ local function crearPantallaBlanca()
 
     local fondo = Instance.new("Frame")
     fondo.Size = UDim2.fromScale(1, 1)
-    fondo.Position = UDim2.fromScale(0, 0)
     fondo.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     fondo.BorderSizePixel = 0
     fondo.ZIndex = 999990
@@ -60,7 +66,7 @@ local function crearPantallaBlanca()
     layout.Padding = UDim.new(0, 8)
     layout.Parent = contenedor
 
-    local function crearLinea(tamano, color, textoInicial)
+    local function crearLinea(tamano, color, texto)
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, 0, 0, tamano + 10)
         lbl.BackgroundTransparency = 1
@@ -69,14 +75,14 @@ local function crearPantallaBlanca()
         lbl.TextSize = tamano
         lbl.TextWrapped = true
         lbl.ZIndex = 999999
-        lbl.Text = textoInicial
+        lbl.Text = texto
         lbl.Parent = contenedor
         return lbl
     end
 
-    uiLabels.titulo = crearLinea(17, Color3.fromRGB(15, 15, 15), "SAE BOT INICIADO | CONECTANDO CON INDEX.HTML...")
-    uiLabels.estado = crearLinea(14, Color3.fromRGB(16, 140, 95), "Estado: Verificando orden de la web...")
-    uiLabels.objetivo = crearLinea(13, Color3.fromRGB(70, 70, 85), "Objetivo: Mundo 1 - Angels & Demons")
+    uiLabels.titulo = crearLinea(17, Color3.fromRGB(15, 15, 15), "SAE ULTRA BOT | CONECTADO EN TIEMPO REAL")
+    uiLabels.estado = crearLinea(14, Color3.fromRGB(16, 140, 95), "Estado: Escaneando...")
+    uiLabels.objetivo = crearLinea(13, Color3.fromRGB(70, 70, 85), "Objetivo: Cargando...")
     uiLabels.metricas = crearLinea(12, Color3.fromRGB(120, 120, 130), "Server: " .. string.sub(game.JobId, 1, 8))
 
     local montado = false
@@ -97,14 +103,9 @@ end
 
 crearPantallaBlanca()
 
--- 2. DESACTIVAR RENDERIZADO 3D Y BAJAR GRÁFICOS AL MÍNIMO
 local function desactivar3D()
-    pcall(function()
-        RunService:Set3dRenderingEnabled(false)
-    end)
-    if type(set3drendering) == "function" then
-        pcall(set3drendering, false)
-    end
+    pcall(function() RunService:Set3dRenderingEnabled(false) end)
+    if type(set3drendering) == "function" then pcall(set3drendering, false) end
     pcall(function()
         settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
         Lighting.GlobalShadows = false
@@ -120,7 +121,9 @@ local function actualizarHUD(estado, objetivo, metricas)
     if metricas and uiLabels.metricas then uiLabels.metricas.Text = metricas end
 end
 
--- 3. AUTO-EJECUCIÓN EN ANDROID/EMULADOR (AUTOEXEC + QUEUE_ON_TELEPORT)
+-- ============================================================================
+-- 2. PERSISTENCIA EN TELEPORT Y ARCHIVOS LOCALES
+-- ============================================================================
 local function asegurarAutoEjecucion()
     local loaderCode = string.format('loadstring(game:HttpGet(%q))()', CONFIG.UrlScript)
 
@@ -144,7 +147,6 @@ end
 
 asegurarAutoEjecucion()
 
--- 4. UTILIDADES DE ARCHIVOS Y RED
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
         local ok, contenido = pcall(readfile, archivo)
@@ -177,7 +179,7 @@ if not stats.botId then
     stats.botId = "bot-" .. tostring(math.random(1000, 9999))
 end
 
-local estadoGuardado = leerJsonLocal(ARCHIVO_ESTADO, {
+local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     action = "start",
     mundo = "Mundo 1",
     zona = "Angels & Demons",
@@ -186,6 +188,9 @@ local estadoGuardado = leerJsonLocal(ARCHIVO_ESTADO, {
     minPrice = 0
 })
 
+-- ============================================================================
+-- 3. RED DE BAJA LATENCIA (HILO DE SINCRONIZACIÓN PARALELO)
+-- ============================================================================
 local fnRequest = request
     or http_request
     or (type(http) == "table" and http.request)
@@ -196,12 +201,12 @@ local function hacerPeticion(opciones)
     if type(fnRequest) == "function" then
         return pcall(fnRequest, opciones)
     end
-    return false, "Sin funcion HTTP"
+    return false, "Sin HTTP"
 end
 
 local function urlSinCache(url)
     local sep = string.find(url, "?", 1, true) and "&" or "?"
-    return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.random(1000, 9999))
+    return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.floor(os.clock() * 1000))
 end
 
 local function obtenerTextoHttp(url, evitarCache)
@@ -210,7 +215,10 @@ local function obtenerTextoHttp(url, evitarCache)
     local okReq, resReq = hacerPeticion({
         Url = destino,
         Method = "GET",
-        Headers = { ["Cache-Control"] = "no-cache" }
+        Headers = {
+            ["Cache-Control"] = "no-cache, no-store",
+            ["Connection"] = "keep-alive"
+        }
     })
     if okReq and type(resReq) == "table" and resReq.StatusCode == 200 and resReq.Body then
         return resReq.Body
@@ -232,7 +240,10 @@ local function enviarJsonAsync(url, datosTabla, callback)
         local ok, res = hacerPeticion({
             Url = url,
             Method = "POST",
-            Headers = { ["Content-Type"] = "text/plain; charset=utf-8" },
+            Headers = {
+                ["Content-Type"] = "text/plain; charset=utf-8",
+                ["Connection"] = "keep-alive"
+            },
             Body = payload
         })
         local exito = ok and (type(res) ~= "table" or res.StatusCode == 200)
@@ -245,30 +256,12 @@ local function enviarJsonAsync(url, datosTabla, callback)
     end)
 end
 
--- 5. SINCRONIZACIÓN CON INDEX.HTML
-local function notificarPresenciaWeb(evento)
-    enviarJsonAsync(URL_DATOS, {
-        type = evento or "bot_connect",
-        botId = stats.botId,
-        jobId = game.JobId,
-        placeId = PlaceId,
-        escaneados = stats.escaneados,
-        hora = os.date("%H:%M:%S")
-    }, function(exito)
-        if exito and uiLabels.titulo then
-            uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO EN VIVO"
-        end
-    end)
-end
-
-local function sincronizarOrdenWeb()
-    local cuerpo = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=3m", true)
-    if not cuerpo or cuerpo == "" then
-        return estadoGuardado
-    end
+local function procesarComandosControl()
+    local cuerpo = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=90s", true)
+    if not cuerpo or cuerpo == "" then return end
 
     if uiLabels.titulo then
-        uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO EN VIVO"
+        uiLabels.titulo.Text = "SAE ULTRA BOT [" .. stats.botId .. "] | CONECTADO EN VIVO"
     end
 
     local huboCambio = false
@@ -281,13 +274,13 @@ local function sincronizarOrdenWeb()
                 return HttpService:JSONDecode(dato.message)
             end)
             if okMsg and type(cmd) == "table" and cmd.action then
-                estadoGuardado.action = string.lower(tostring(cmd.action))
-                if cmd.mundo then estadoGuardado.mundo = tostring(cmd.mundo) end
-                if cmd.zona then estadoGuardado.zona = tostring(cmd.zona) end
-                if cmd.pet then estadoGuardado.pet = tostring(cmd.pet) end
-                if tonumber(cmd.minPrice) then estadoGuardado.minPrice = tonumber(cmd.minPrice) end
+                estadoActual.action = string.lower(tostring(cmd.action))
+                if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
+                if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
+                if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
+                if tonumber(cmd.minPrice) then estadoActual.minPrice = tonumber(cmd.minPrice) end
                 if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
-                    estadoGuardado.keywords = cmd.keywords
+                    estadoActual.keywords = cmd.keywords
                 end
                 if cmd.refreshServers then
                     guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
@@ -296,7 +289,7 @@ local function sincronizarOrdenWeb()
             else
                 local simple = string.lower(tostring(dato.message)):gsub("%s+", "")
                 if simple == "start" or simple == "stop" then
-                    estadoGuardado.action = simple
+                    estadoActual.action = simple
                     huboCambio = true
                 end
             end
@@ -304,16 +297,35 @@ local function sincronizarOrdenWeb()
     end
 
     if huboCambio then
-        guardarJsonLocal(ARCHIVO_ESTADO, estadoGuardado)
+        guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
     end
-
-    return estadoGuardado
 end
 
--- 6. EXTRACCIÓN DE PRECIOS Y ESCANEO
+-- Hilo paralelo dedicado: mantiene estadoActual actualizado en 0ms para el escáner
+task.spawn(function()
+    while ejecucionActiva do
+        procesarComandosControl()
+        task.wait(CONFIG.IntervaloSyncBg)
+    end
+end)
+
+local function notificarPresenciaWeb(evento)
+    enviarJsonAsync(URL_DATOS, {
+        type = evento or "bot_connect",
+        botId = stats.botId,
+        jobId = game.JobId,
+        placeId = tostring(PlaceId),
+        escaneados = stats.escaneados,
+        hora = os.date("%H:%M:%S")
+    })
+end
+
+-- ============================================================================
+-- 4. ESCANEO ULTRARRÁPIDO DE PETS Y PRECIOS (SINGLE-PASS)
+-- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
-    qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24
+    qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33
 }
 
 local function textoANumero(texto)
@@ -335,7 +347,7 @@ local function formatearNumeroPrecio(val)
     else return "$" .. tostring(math.floor(num)) end
 end
 
-local function esNombreDePrecio(nombre)
+local function esAtributoPrecio(nombre)
     local n = string.lower(tostring(nombre))
     if string.find(n, "sec", 1, true) or string.find(n, "mps", 1, true) or string.find(n, "income", 1, true) then
         return false
@@ -345,69 +357,68 @@ local function esNombreDePrecio(nombre)
         or string.find(n, "precio", 1, true) or string.find(n, "cash", 1, true)
 end
 
-local function extraerTextoPrecio(texto)
-    local limpio = tostring(texto):gsub("\n", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+local function extraerPrecioDeTexto(texto)
+    if not texto or texto == "" then return nil end
+    local limpio = string.gsub(texto, "\n", " ")
     local lower = string.lower(limpio)
-    if string.find(lower, "/s", 1, true) or string.find(lower, "per sec", 1, true) then
+
+    -- Descartar generación por segundo ($100/s, 50K/sec)
+    if string.find(lower, "/s", 1, true) or string.find(lower, "sec", 1, true) then
         return nil
     end
+
     local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
     if conDolar then
         local p = conDolar:gsub("%s+", "")
         return p, textoANumero(p)
     end
-    local soloNumero = string.match(limpio, "^([%d%.,]+%s*[kKmMbBtTqQaAiIxXpP]+)$")
-    if soloNumero then
-        local p = "$" .. soloNumero:gsub("%s+", "")
+
+    local abreviado = string.match(limpio, "^%s*([%d%.,]+%s*[kKmMbBtTqQaAiIxXpPoOnNdDcC]+)%s*$")
+    if abreviado then
+        local p = "$" .. abreviado:gsub("%s+", "")
         return p, textoANumero(p)
     end
+
     return nil
 end
 
-local function obtenerPrecioDelHuevo(obj)
-    local gui = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-    local modelo = obj:FindFirstAncestorOfClass("Model")
-    if modelo == workspace then modelo = nil end
-
-    if gui then
-        for _, desc in ipairs(gui:GetDescendants()) do
-            if desc:IsA("TextLabel") and desc.Text ~= "" then
-                local precioTxt, precioNum = extraerTextoPrecio(desc.Text)
-                if precioTxt then return precioTxt, precioNum end
+local function extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
+    -- 1. Prioridad máxima: BillboardGui / SurfaceGui hermano (donde vive el texto del huevo)
+    if guiPadre then
+        for _, desc in ipairs(guiPadre:GetDescendants()) do
+            if desc:IsA("TextLabel") then
+                local pTxt, pNum = extraerPrecioDeTexto(desc.Text)
+                if pTxt then return pTxt, pNum end
             end
         end
     end
 
-    local objetivos = {}
-    if modelo then
-        table.insert(objetivos, modelo)
-        for _, desc in ipairs(modelo:GetDescendants()) do
-            if desc:IsA("BasePart") or desc:IsA("ValueBase") then
-                table.insert(objetivos, desc)
-            end
-        end
-    else
-        table.insert(objetivos, obj)
-    end
-
-    for _, inst in ipairs(objetivos) do
-        if inst:IsA("ValueBase") and esNombreDePrecio(inst.Name) then
-            local num = tonumber(inst.Value) or textoANumero(inst.Value)
-            return formatearNumeroPrecio(inst.Value), num
-        end
-        for attr, val in pairs(inst:GetAttributes()) do
-            if esNombreDePrecio(attr) and val ~= nil then
+    -- 2. Atributos directos en el modelo o pieza (O(1) instantáneo)
+    if modeloPadre then
+        for attr, val in pairs(modeloPadre:GetAttributes()) do
+            if esAtributoPrecio(attr) and val ~= nil then
                 local num = tonumber(val) or textoANumero(val)
                 return formatearNumeroPrecio(val), num
             end
         end
     end
 
-    if modelo then
-        for _, desc in ipairs(modelo:GetDescendants()) do
-            if desc:IsA("TextLabel") and desc.Text ~= "" then
-                local precioTxt, precioNum = extraerTextoPrecio(desc.Text)
-                if precioTxt then return precioTxt, precioNum end
+    for attr, val in pairs(obj:GetAttributes()) do
+        if esAtributoPrecio(attr) and val ~= nil then
+            local num = tonumber(val) or textoANumero(val)
+            return formatearNumeroPrecio(val), num
+        end
+    end
+
+    -- 3. Descendientes del modelo (ValueBase o TextLabels)
+    if modeloPadre then
+        for _, desc in ipairs(modeloPadre:GetDescendants()) do
+            if desc:IsA("ValueBase") and esAtributoPrecio(desc.Name) then
+                local num = tonumber(desc.Value) or textoANumero(desc.Value)
+                return formatearNumeroPrecio(desc.Value), num
+            elseif desc:IsA("TextLabel") then
+                local pTxt, pNum = extraerPrecioDeTexto(desc.Text)
+                if pTxt then return pTxt, pNum end
             end
         end
     end
@@ -415,12 +426,22 @@ local function obtenerPrecioDelHuevo(obj)
     return "No visible", 0
 end
 
-local function coincidenciaKeyword(dato, keywords)
-    local texto = string.lower(tostring(dato))
-    for _, palabra in ipairs(keywords) do
-        local p = string.lower(tostring(palabra))
-        if p ~= "" and string.find(texto, p, 1, true) then
-            return palabra
+local function prepararKeywordsLower(keywords)
+    local lista = {}
+    for _, k in ipairs(keywords) do
+        local s = string.lower(tostring(k))
+        if s ~= "" then
+            table.insert(lista, s)
+        end
+    end
+    return lista
+end
+
+local function buscarKeyword(texto, keywordsLower)
+    local lower = string.lower(tostring(texto))
+    for _, kw in ipairs(keywordsLower) do
+        if string.find(lower, kw, 1, true) then
+            return kw
         end
     end
     return nil
@@ -437,83 +458,82 @@ local function esDeJugador(obj)
     return false
 end
 
-local function inspeccionarInstancia(obj, keywords, minPrice)
-    if esDeJugador(obj) then return nil end
-
-    local petDetectada = nil
-    local nombreVisible = nil
-
-    if obj:IsA("TextLabel") and obj.Text ~= "" then
-        petDetectada = coincidenciaKeyword(obj.Text, keywords)
-        if petDetectada then
-            nombreVisible = obj.Text:gsub("\n", " "):match("^%s*(.-)%s*$")
-        end
-    elseif obj:IsA("ValueBase") then
-        petDetectada = coincidenciaKeyword(obj.Value, keywords)
-        if petDetectada then
-            nombreVisible = tostring(obj.Value)
-        end
-    elseif obj:IsA("Model") or obj:IsA("BasePart") then
-        petDetectada = coincidenciaKeyword(obj.Name, keywords)
-        if petDetectada then
-            nombreVisible = obj.Name
-        else
-            for _, val in pairs(obj:GetAttributes()) do
-                petDetectada = coincidenciaKeyword(val, keywords)
-                if petDetectada then
-                    nombreVisible = tostring(val)
-                    break
-                end
-            end
-        end
-    end
-
-    if not petDetectada then return nil end
-
-    local precioTxt, precioNum = obtenerPrecioDelHuevo(obj)
-    if (minPrice or 0) > 0 and precioNum > 0 and precioNum < minPrice then
-        return nil
-    end
-
-    local contenedor = obj:FindFirstAncestorOfClass("Model")
-        or obj:FindFirstAncestorWhichIsA("BillboardGui")
-        or obj
-
-    return {
-        claveUnica = tostring(contenedor:GetDebugId()) .. "_" .. string.lower(petDetectada),
-        pet = nombreVisible or petDetectada,
-        precio = precioTxt,
-        precioNum = precioNum,
-        detalle = "Ruta: " .. contenedor:GetFullName()
-    }
-end
-
-local function escanearMapaRapido(orden)
+local function escanearMapaInstantaneo(orden)
     local encontrados = {}
     local yaRegistrados = {}
+    local keywordsLower = prepararKeywordsLower(orden.keywords)
+    local minPrice = orden.minPrice or 0
 
     local function evaluar(obj)
-        local hallazgo = inspeccionarInstancia(obj, orden.keywords, orden.minPrice)
-        if hallazgo and not yaRegistrados[hallazgo.claveUnica] then
-            yaRegistrados[hallazgo.claveUnica] = true
-            table.insert(encontrados, {
-                pet = hallazgo.pet,
-                precio = hallazgo.precio,
-                precioNum = hallazgo.precioNum,
-                detalle = hallazgo.detalle
-            })
+        if obj:IsA("Terrain") or obj:IsA("Camera") then return end
+
+        local petMatch = nil
+        local nombreVisible = nil
+
+        if obj:IsA("TextLabel") then
+            if obj.Text ~= "" then
+                petMatch = buscarKeyword(obj.Text, keywordsLower)
+                if petMatch then
+                    nombreVisible = obj.Text:gsub("\n", " "):match("^%s*(.-)%s*$")
+                end
+            end
+        elseif obj:IsA("Model") or obj:IsA("BasePart") then
+            petMatch = buscarKeyword(obj.Name, keywordsLower)
+            if petMatch then
+                nombreVisible = obj.Name
+            else
+                for _, val in pairs(obj:GetAttributes()) do
+                    if type(val) == "string" then
+                        petMatch = buscarKeyword(val, keywordsLower)
+                        if petMatch then
+                            nombreVisible = val
+                            break
+                        end
+                    end
+                end
+            end
+        elseif obj:IsA("StringValue") then
+            petMatch = buscarKeyword(obj.Value, keywordsLower)
+            if petMatch then
+                nombreVisible = obj.Value
+            end
         end
+
+        if not petMatch or esDeJugador(obj) then return end
+
+        local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
+        local modeloPadre = obj:FindFirstAncestorOfClass("Model")
+        if modeloPadre == workspace then modeloPadre = nil end
+
+        local contenedor = modeloPadre or guiPadre or obj
+        local clave = tostring(contenedor:GetDebugId()) .. "_" .. petMatch
+        if yaRegistrados[clave] then return end
+
+        local precioTxt, precioNum = extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
+        if minPrice > 0 and precioNum > 0 and precioNum < minPrice then
+            return
+        end
+
+        yaRegistrados[clave] = true
+        table.insert(encontrados, {
+            pet = nombreVisible or petMatch,
+            precio = precioTxt,
+            precioNum = precioNum,
+            detalle = "Zona: " .. orden.zona
+        })
     end
 
+    -- Pasada 1: Escaneo inmediato de todo lo que ya existe en el mapa (< 15 ms)
     for _, obj in ipairs(workspace:GetDescendants()) do
         evaluar(obj)
     end
 
+    -- Pasada 2: Solo si aún no apareció nada, escuchar brevemente objetos que estén cargando
     if #encontrados == 0 then
         local conexion = workspace.DescendantAdded:Connect(evaluar)
         local inicio = os.clock()
-        while (os.clock() - inicio) < CONFIG.TiempoEscaneo and #encontrados == 0 do
-            task.wait(0.1)
+        while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #encontrados == 0 do
+            task.wait(0.05)
         end
         conexion:Disconnect()
     end
@@ -521,7 +541,9 @@ local function escanearMapaRapido(orden)
     return encontrados
 end
 
--- 7. SERVER HOPPER CON CACHÉ LOCAL
+-- ============================================================================
+-- 5. SERVER HOPPER CON PRE-CARGA DE CACHÉ EN SEGUNDO PLANO
+-- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
 visitados[game.JobId] = true
 guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
@@ -535,7 +557,55 @@ local function limpiarHistorial()
     end
 end
 
-local function obtenerSiguienteServidorRapido()
+local function rellenarCacheServidores()
+    local nuevos = {}
+    local cursor = nil
+
+    for _ = 1, CONFIG.MaxPaginasAPI do
+        local url = "https://games.roblox.com/v1/games/" .. PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
+        if cursor then
+            url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
+        end
+
+        local cuerpo = obtenerTextoHttp(url, false)
+        if not cuerpo then
+            break
+        end
+
+        local okDecode, datos = pcall(function()
+            return HttpService:JSONDecode(cuerpo)
+        end)
+
+        if okDecode and type(datos) == "table" and type(datos.data) == "table" then
+            for _, srv in ipairs(datos.data) do
+                local jugando = tonumber(srv.playing) or 0
+                local maximo = tonumber(srv.maxPlayers) or 0
+                if type(srv) == "table"
+                    and srv.id
+                    and srv.id ~= game.JobId
+                    and not visitados[srv.id]
+                    and jugando >= 1
+                    and jugando <= (maximo - 2) then
+                    table.insert(nuevos, srv.id)
+                end
+            end
+
+            if #nuevos >= 25 or not datos.nextPageCursor then
+                break
+            end
+            cursor = datos.nextPageCursor
+        else
+            break
+        end
+    end
+
+    if #nuevos > 0 then
+        guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = os.time(), lista = nuevos })
+    end
+    return nuevos
+end
+
+local function obtenerSiguienteServidorInstantaneo()
     local ahora = os.time()
     local cache = leerJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
 
@@ -552,50 +622,16 @@ local function obtenerSiguienteServidorRapido()
         local idx = math.random(1, #disponibles)
         local elegido = table.remove(disponibles, idx)
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = cache.timestamp, lista = disponibles })
+
+        -- Pre-cargar más servidores en segundo plano si quedan pocos
+        if #disponibles < 6 then
+            task.spawn(rellenarCacheServidores)
+        end
+
         return elegido
     end
 
-    local nuevos = {}
-    local cursor = nil
-
-    for _ = 1, CONFIG.MaxPaginasAPI do
-        local url = "https://games.roblox.com/v1/games/" .. PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
-        if cursor then
-            url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
-        end
-
-        local cuerpo = obtenerTextoHttp(url, false)
-        if not cuerpo then
-            task.wait(1.2)
-        else
-            local okDecode, datos = pcall(function()
-                return HttpService:JSONDecode(cuerpo)
-            end)
-
-            if okDecode and type(datos) == "table" and type(datos.data) == "table" then
-                for _, srv in ipairs(datos.data) do
-                    local jugando = tonumber(srv.playing) or 0
-                    local maximo = tonumber(srv.maxPlayers) or 0
-                    if type(srv) == "table"
-                        and srv.id
-                        and srv.id ~= game.JobId
-                        and not visitados[srv.id]
-                        and jugando >= 1
-                        and jugando <= (maximo - 2) then
-                        table.insert(nuevos, srv.id)
-                    end
-                end
-
-                if #nuevos >= 20 or not datos.nextPageCursor then
-                    break
-                end
-                cursor = datos.nextPageCursor
-            else
-                break
-            end
-        end
-    end
-
+    local nuevos = rellenarCacheServidores()
     if #nuevos > 0 then
         local idx = math.random(1, #nuevos)
         local elegido = table.remove(nuevos, idx)
@@ -606,18 +642,18 @@ local function obtenerSiguienteServidorRapido()
     return nil
 end
 
-local function serverHopUltraRapido(textoObjetivo)
+local function serverHopInstantaneo(textoObjetivo)
     if saltando then return end
     saltando = true
 
     local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
     limpiarHistorial()
-    local elegido = obtenerSiguienteServidorRapido()
+    local elegido = obtenerSiguienteServidorInstantaneo()
 
     if not elegido then
         visitados = { [game.JobId] = true }
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
-        elegido = obtenerSiguienteServidorRapido()
+        elegido = obtenerSiguienteServidorInstantaneo()
     end
 
     asegurarAutoEjecucion()
@@ -627,7 +663,7 @@ local function serverHopUltraRapido(textoObjetivo)
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
         actualizarHUD(
-            "Estado: INICIAR - Saltando a " .. string.sub(elegido, 1, 8) .. "...",
+            "Estado: Saltando a " .. string.sub(elegido, 1, 8) .. "...",
             "Objetivo: " .. textoObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados
         )
@@ -638,21 +674,20 @@ local function serverHopUltraRapido(textoObjetivo)
 
         if not okTp then
             saltando = false
-            task.wait(0.4)
-            serverHopUltraRapido(textoObjetivo)
+            task.wait(0.25)
+            serverHopInstantaneo(textoObjetivo)
             return
         end
     else
-        actualizarHUD("Estado: INICIAR - Saltando de server...", "Objetivo: " .. textoObjetivo, nil)
         pcall(function()
             TeleportService:Teleport(PlaceId, LocalPlayer)
         end)
     end
 
-    task.delay(5, function()
+    task.delay(4.5, function()
         if saltando then
             saltando = false
-            serverHopUltraRapido(textoObjetivo)
+            serverHopInstantaneo(textoObjetivo)
         end
     end)
 end
@@ -660,14 +695,16 @@ end
 TeleportService.TeleportInitFailed:Connect(function(jugador)
     if jugador == Players.LocalPlayer then
         saltando = false
-        task.wait(0.3)
-        if estadoGuardado.action == "start" then
-            serverHopUltraRapido(estadoGuardado.zona .. " - " .. estadoGuardado.pet)
+        task.wait(0.2)
+        if estadoActual.action == "start" then
+            serverHopInstantaneo(estadoActual.zona .. " - " .. estadoActual.pet)
         end
     end
 end)
 
--- 8. BUCLE PRINCIPAL
+-- ============================================================================
+-- 6. EJECUCIÓN PRINCIPAL SIN ESPERAS BLOQUEANTES
+-- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -675,40 +712,42 @@ end
 desactivar3D()
 notificarPresenciaWeb("bot_connect")
 
-while true do
-    local orden = sincronizarOrdenWeb()
-    local nombrePet = orden.pet == "ALL" and ("Todas (" .. #orden.keywords .. ")") or orden.pet
-    local etiquetaObjetivo = orden.mundo .. " - " .. orden.zona .. " - " .. nombrePet
+while ejecucionActiva do
+    local nombrePet = estadoActual.pet == "ALL" and ("Todas (" .. #estadoActual.keywords .. ")") or estadoActual.pet
+    local etiquetaObjetivo = estadoActual.mundo .. " - " .. estadoActual.zona .. " - " .. nombrePet
 
-    if orden.action == "start" then
+    if estadoActual.action == "start" then
         stats.escaneados = (stats.escaneados or 0) + 1
         guardarJsonLocal(ARCHIVO_STATS, stats)
 
         actualizarHUD(
-            "Estado: INICIAR - Escaneando mapa...",
+            "Estado: INICIAR - Escaneando precios...",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. (stats.encontrados or 0)
         )
 
-        local resultados = escanearMapaRapido(orden)
+        local resultados = escanearMapaInstantaneo(estadoActual)
 
         if #resultados > 0 then
             stats.encontrados = (stats.encontrados or 0) + #resultados
             guardarJsonLocal(ARCHIVO_STATS, stats)
 
             actualizarHUD(
-                "Estado: HUEVO ENCONTRADO (" .. resultados[1].precio .. ")! Enviando...",
+                "Estado: ¡ENCONTRADO (" .. resultados[1].precio .. ")! Enviando...",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. stats.encontrados
             )
 
+            -- Envío instantáneo con link directo y comando Teleport in-game
             enviarJsonAsync(URL_DATOS, {
                 type = "hallazgo",
                 botId = stats.botId,
-                jobId = game.JobId,
-                placeId = PlaceId,
-                mundo = orden.mundo,
-                zona = orden.zona,
+                jobId = tostring(game.JobId),
+                placeId = tostring(PlaceId),
+                joinUrl = "roblox://placeId=" .. tostring(PlaceId) .. "&gameInstanceId=" .. tostring(game.JobId),
+                luaTeleport = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%s, %q, game.Players.LocalPlayer)', tostring(PlaceId), tostring(game.JobId)),
+                mundo = estadoActual.mundo,
+                zona = estadoActual.zona,
                 hora = os.date("%H:%M:%S"),
                 escaneados = stats.escaneados,
                 hallazgos = resultados
@@ -717,8 +756,9 @@ while true do
             notificarPresenciaWeb("bot_heartbeat")
         end
 
-        if estadoGuardado.action == "start" then
-            serverHopUltraRapido(etiquetaObjetivo)
+        if estadoActual.action == "start" then
+            serverHopInstantaneo(etiquetaObjetivo)
+            ejecucionActiva = false
             break
         end
     else
@@ -727,7 +767,6 @@ while true do
             "Objetivo listo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. (stats.escaneados or 0)
         )
+        task.wait(0.5)
     end
-
-    task.wait(CONFIG.IntervaloSync)
 end
