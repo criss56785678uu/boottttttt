@@ -1,13 +1,13 @@
 -- ============================================================================
--- SAE SILENT SCANNER v13 (ANTI-DETECT + ZERO-REPEAT SERVER HOP)
+-- SAE SILENT SCANNER v14 (ARCEUS SAFE + FAST BRIDGE + FULL KILL SWITCH)
 -- ============================================================================
 
 local getEnvFn = type(getgenv) == "function" and getgenv or nil
 local envLocal = getEnvFn and getEnvFn() or {}
 
-if type(envLocal.__sae_stop_v13) == "function" then
-    pcall(envLocal.__sae_stop_v13)
-    task.wait(0.2)
+if type(envLocal.SAE_STOP_COMPLETELY) == "function" then
+    pcall(envLocal.SAE_STOP_COMPLETELY, true)
+    task.wait(0.15)
 end
 
 local refClone = type(cloneref) == "function" and cloneref or function(obj) return obj end
@@ -22,16 +22,16 @@ local CoreGui = refClone(game:GetService("CoreGui"))
 local CONFIG = {
     Canal = "sae-huevos-privado-94821",
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
-    PuentesLocales = {
+    PuentesBase = {
         "http://10.0.2.2:8765",
         "http://127.0.0.1:8765"
     },
-    EsperaMinimaNatural = 1.8,
-    EsperaMaximaNatural = 3.0,
+    EsperaMinimaNatural = 1.6,
+    EsperaMaximaNatural = 2.6,
     TiempoEsperaSpawn = 0.85,
-    IntervaloSyncLocal = 1.0,
-    IntervaloSyncCloud = 2.5,
-    IntervaloHeartbeatSeg = 10,
+    IntervaloSyncLocal = 0.65,
+    IntervaloSyncCloud = 2.0,
+    IntervaloHeartbeatSeg = 8,
     ExpiracionServidorSeg = 86400,
     MaxHistorialServidores = 5000,
     MaxPaginasAPI = 8,
@@ -57,7 +57,7 @@ local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
 local ARCHIVO_HISTORIAL = "sae_visitados_v12.json"
 local ARCHIVO_SERVIDORES = "sae_servers_cache_v12.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v12.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v14.json"
 local ARCHIVO_STATS = "sae_stats_v12.json"
 
 local PlaceId = game.PlaceId
@@ -69,6 +69,7 @@ local bridgeLocalUrl = nil
 local ultimoCmdSeqBridge = 0
 local conexionesActivas = {}
 local ordenAscendenteAPI = false
+local hudGuiInstancia = nil
 
 math.randomseed(os.time() + math.floor(os.clock() * 10000))
 
@@ -77,14 +78,6 @@ local function registrarConexion(conn)
         table.insert(conexionesActivas, conn)
     end
     return conn
-end
-
-envLocal.__sae_stop_v13 = function()
-    ejecucionActiva = false
-    for _, conn in ipairs(conexionesActivas) do
-        pcall(function() conn:Disconnect() end)
-    end
-    conexionesActivas = {}
 end
 
 local function esperaNatural()
@@ -96,7 +89,7 @@ local function esperaNatural()
 end
 
 -- ============================================================================
--- 1. PERSISTENCIA EN TELEPORT (SIN TOCAR _G)
+-- 1. PERSISTENCIA EN TELEPORT
 -- ============================================================================
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
@@ -122,9 +115,9 @@ local function guardarJsonLocal(archivo, tabla)
 end
 
 local bootPrevio = nil
-if type(envLocal.__sae_boot_v13) == "string" and envLocal.__sae_boot_v13 ~= "" then
+if type(envLocal.__sae_boot_v14) == "string" and envLocal.__sae_boot_v14 ~= "" then
     local okB, parsedB = pcall(function()
-        return HttpService:JSONDecode(envLocal.__sae_boot_v13)
+        return HttpService:JSONDecode(envLocal.__sae_boot_v14)
     end)
     if okB and type(parsedB) == "table" then
         bootPrevio = parsedB
@@ -153,9 +146,13 @@ local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     pet = (bootPrevio and bootPrevio.pet) or "Aurora Stag",
     keywords = (bootPrevio and bootPrevio.keywords) or { "aurora stag" },
     minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
+    lanUrl = (bootPrevio and bootPrevio.lanUrl) or nil,
     ultimoTsControl = 0,
     idsVistos = {}
 })
+if estadoActual.action == "kill" then
+    estadoActual.action = "start"
+end
 estadoActual.action = estadoActual.action or "start"
 estadoActual.ultimoTsControl = tonumber(estadoActual.ultimoTsControl) or 0
 
@@ -178,12 +175,30 @@ local function registrarOrdenVista(msgId)
     estadoActual.idsVistos = listaOrdenesVistas
 end
 
+local function limpiarAutoEjecucion()
+    envLocal.__sae_boot_v14 = nil
+    if type(writefile) == "function" then
+        pcall(function()
+            writefile("autoexec/sae_autoboot.lua", "-- SAE Bot detenido por completo\n")
+        end)
+    end
+    if type(delfile) == "function" and type(isfile) == "function" and isfile("autoexec/sae_autoboot.lua") then
+        pcall(delfile, "autoexec/sae_autoboot.lua")
+    end
+end
+
 local function asegurarAutoEjecucion()
+    if not ejecucionActiva or estadoActual.action == "kill" then
+        limpiarAutoEjecucion()
+        return
+    end
+
     local bootJson = HttpService:JSONEncode({
         botId = stats.botId,
         escaneados = stats.escaneados or 0,
         encontrados = stats.encontrados or 0,
         bridgeLocalUrl = bridgeLocalUrl,
+        lanUrl = estadoActual.lanUrl,
         action = estadoActual.action or "start",
         mundo = estadoActual.mundo,
         zona = estadoActual.zona,
@@ -193,7 +208,7 @@ local function asegurarAutoEjecucion()
     })
 
     local loaderCode = string.format(
-        'if type(getgenv)=="function" then getgenv().__sae_boot_v13=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
+        'if type(getgenv)=="function" then getgenv().__sae_boot_v14=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
         bootJson,
         CONFIG.UrlScript
     )
@@ -219,7 +234,50 @@ end
 asegurarAutoEjecucion()
 
 -- ============================================================================
--- 2. MINI-HUD AISLADO EN gethui() (INVISIBLE PARA EL ANTICHEAT DE PlayerGui)
+-- 2. DETENCIÓN TOTAL DEL SCRIPT (KILL SWITCH)
+-- ============================================================================
+local enviarPaqueteHibrido
+
+local function detenerCompletamente(silencioso)
+    if not ejecucionActiva and silencioso then return end
+    ejecucionActiva = false
+    saltando = false
+    estadoActual.action = "kill"
+
+    pcall(function()
+        TeleportService:TeleportCancel()
+    end)
+
+    limpiarAutoEjecucion()
+
+    for _, conn in ipairs(conexionesActivas) do
+        pcall(function() conn:Disconnect() end)
+    end
+    conexionesActivas = {}
+
+    if hudGuiInstancia then
+        pcall(function() hudGuiInstancia:Destroy() end)
+        hudGuiInstancia = nil
+    end
+
+    if not silencioso and type(enviarPaqueteHibrido) == "function" then
+        task.spawn(function()
+            enviarPaqueteHibrido({
+                type = "bot_disconnected",
+                botId = stats.botId,
+                jobId = tostring(game.JobId),
+                placeId = tostring(PlaceId),
+                hora = os.date("%H:%M:%S")
+            }, 1)
+        end)
+    end
+end
+
+envLocal.SAE_STOP_COMPLETELY = detenerCompletamente
+_G.SAE_STOP_COMPLETELY = detenerCompletamente
+
+-- ============================================================================
+-- 3. MINI-HUD INFERIOR IZQUIERDO (NO TAPA EL LOGO FLOTANTE DE ARCEUS X)
 -- ============================================================================
 local uiLabels = {}
 local contarVisitadosUnicos
@@ -239,23 +297,21 @@ local function crearMiniHUD()
         local contenedor = obtenerContenedorUISeguro()
         if not contenedor or not ejecucionActiva then return end
 
-        local nombreGui = "RobloxGuiOverlay_" .. tostring(math.random(10000, 99999))
-        for _, child in ipairs(contenedor:GetChildren()) do
-            if child:IsA("ScreenGui") and string.find(child.Name, "RobloxGuiOverlay_", 1, true) then
-                pcall(function() child:Destroy() end)
-            end
-        end
+        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v14")
+        if viejo then pcall(function() viejo:Destroy() end) end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = nombreGui
+        gui.Name = "SAE_SilentHUD_v14"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = false
         gui.DisplayOrder = 1
+        hudGuiInstancia = gui
 
+        -- Posicionado abajo a la izquierda para dejar 100% libre el ícono flotante de Arceus X
         local panel = Instance.new("Frame")
         panel.Name = "MainFrame"
-        panel.Size = UDim2.new(0, 385, 0, 82)
-        panel.Position = UDim2.new(0.5, -192, 0, 6)
+        panel.Size = UDim2.new(0, 365, 0, 80)
+        panel.Position = UDim2.new(0, 14, 1, -94)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
         panel.BackgroundTransparency = 0.08
         panel.BorderSizePixel = 0
@@ -282,21 +338,21 @@ local function crearMiniHUD()
         topCorner.Parent = topBar
 
         local titulo = Instance.new("TextLabel")
-        titulo.Size = UDim2.new(1, -90, 1, 0)
+        titulo.Size = UDim2.new(1, -108, 1, 0)
         titulo.Position = UDim2.new(0, 10, 0, 0)
         titulo.BackgroundTransparency = 1
         titulo.TextXAlignment = Enum.TextXAlignment.Left
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
-        titulo.Text = "SAE SILENT v13 | CONECTANDO..."
+        titulo.Text = "SAE v14 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
         local btnRun = Instance.new("TextButton")
-        btnRun.Size = UDim2.new(0, 50, 0, 16)
-        btnRun.Position = UDim2.new(1, -80, 0.5, -8)
-        btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
+        btnRun.Size = UDim2.new(0, 48, 0, 16)
+        btnRun.Position = UDim2.new(1, -100, 0.5, -8)
+        btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(245, 158, 11)
         btnRun.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnRun.Font = Enum.Font.Code
         btnRun.TextSize = 10
@@ -314,13 +370,13 @@ local function crearMiniHUD()
             guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
             asegurarAutoEjecucion()
             btnRun.Text = estadoActual.action == "start" and "ACTIVO" or "PAUSA"
-            btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
+            btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(245, 158, 11)
         end)
 
         local minimizado = false
         local btnMin = Instance.new("TextButton")
         btnMin.Size = UDim2.new(0, 20, 0, 16)
-        btnMin.Position = UDim2.new(1, -26, 0.5, -8)
+        btnMin.Position = UDim2.new(1, -48, 0.5, -8)
         btnMin.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
         btnMin.TextColor3 = Color3.fromRGB(248, 250, 252)
         btnMin.Font = Enum.Font.Code
@@ -332,6 +388,26 @@ local function crearMiniHUD()
         local btnMinCorner = Instance.new("UICorner")
         btnMinCorner.CornerRadius = UDim.new(0, 5)
         btnMinCorner.Parent = btnMin
+
+        -- Botón rojo X para detener y descargar el script por completo
+        local btnKill = Instance.new("TextButton")
+        btnKill.Size = UDim2.new(0, 20, 0, 16)
+        btnKill.Position = UDim2.new(1, -24, 0.5, -8)
+        btnKill.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+        btnKill.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btnKill.Font = Enum.Font.Code
+        btnKill.TextSize = 11
+        btnKill.Text = "X"
+        btnKill.BorderSizePixel = 0
+        btnKill.Parent = topBar
+
+        local btnKillCorner = Instance.new("UICorner")
+        btnKillCorner.CornerRadius = UDim.new(0, 5)
+        btnKillCorner.Parent = btnKill
+
+        btnKill.MouseButton1Click:Connect(function()
+            detenerCompletamente(false)
+        end)
 
         local body = Instance.new("Frame")
         body.Size = UDim2.new(1, -16, 1, -26)
@@ -354,14 +430,14 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Modo: Lectura pasiva sin hooks")
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Modo: Silencioso | X = Detener Total")
         uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. estadoActual.zona)
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 385, 0, 22) or UDim2.new(0, 385, 0, 82)
+            panel.Size = minimizado and UDim2.new(0, 365, 0, 22) or UDim2.new(0, 365, 0, 80)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
@@ -395,17 +471,18 @@ end
 crearMiniHUD()
 
 local function actualizarHUD(estado, objetivo, metricas)
+    if not ejecucionActiva then return end
     if estado and uiLabels.estado then uiLabels.estado.Text = estado end
     if objetivo and uiLabels.objetivo then uiLabels.objetivo.Text = objetivo end
     if metricas and uiLabels.metricas then uiLabels.metricas.Text = metricas end
     if uiLabels.btnRun then
         uiLabels.btnRun.Text = estadoActual.action == "start" and "ACTIVO" or "PAUSA"
-        uiLabels.btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
+        uiLabels.btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(245, 158, 11)
     end
 end
 
 -- ============================================================================
--- 3. CAPA DE RED HÍBRIDA
+-- 4. CAPA DE RED HÍBRIDA PARALELA (CONEXIÓN INMEDIATA)
 -- ============================================================================
 local listaFuncionesRequest = {}
 if type(request) == "function" then table.insert(listaFuncionesRequest, request) end
@@ -485,7 +562,7 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
             end
         end
         if intento < intentos then
-            task.wait(0.2 * intento)
+            task.wait(0.15 * intento)
         end
     end
 
@@ -493,17 +570,36 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
 end
 
 local function marcarEstadoRed(conectado, latenciaMs, detalle)
-    if not uiLabels.titulo then return end
+    if not uiLabels.titulo or not ejecucionActiva then return end
     if conectado then
         local sufijo = latenciaMs and (" (" .. tostring(latenciaMs) .. "ms)") or ""
         local via = bridgeLocalUrl and "BRIDGE" or "CLOUD"
-        uiLabels.titulo.Text = "SAE SILENT [" .. stats.botId .. "] | " .. via .. sufijo
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. via .. sufijo
         uiLabels.titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
     else
-        uiLabels.titulo.Text = "SAE SILENT [" .. stats.botId .. "] | " .. (detalle or "BUSCANDO PUENTE...")
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. (detalle or "BUSCANDO PUENTE...")
         uiLabels.titulo.TextColor3 = Color3.fromRGB(252, 211, 77)
     end
 end
+
+local function obtenerCandidatosPuente()
+    local lista = {}
+    local vistos = {}
+    local function add(u)
+        if u and u ~= "" and not vistos[u] then
+            vistos[u] = true
+            table.insert(lista, u)
+        end
+    end
+    add(bridgeLocalUrl)
+    add(estadoActual.lanUrl)
+    for _, b in ipairs(CONFIG.PuentesBase) do
+        add(b)
+    end
+    return lista
+end
+
+local descubriendoEnCurso = false
 
 local function descubrirPuenteLocal()
     if bridgeLocalUrl then
@@ -514,21 +610,37 @@ local function descubrirPuenteLocal()
         bridgeLocalUrl = nil
     end
 
-    for _, base in ipairs(CONFIG.PuentesLocales) do
-        local body = obtenerTextoHttp(base .. "/health", true)
-        if body and string.find(body, '"ok":true', 1, true) then
-            bridgeLocalUrl = base
-            asegurarAutoEjecucion()
-            return base
-        end
+    if descubriendoEnCurso then
+        return nil
+    end
+    descubriendoEnCurso = true
+
+    local candidatos = obtenerCandidatosPuente()
+    local encontrado = nil
+
+    for _, base in ipairs(candidatos) do
+        task.spawn(function()
+            local body = obtenerTextoHttp(base .. "/health", true)
+            if body and string.find(body, '"ok":true', 1, true) and not encontrado then
+                encontrado = base
+                bridgeLocalUrl = base
+                asegurarAutoEjecucion()
+            end
+        end)
     end
 
-    return nil
+    local inicio = os.clock()
+    while not encontrado and (os.clock() - inicio) < 1.2 and ejecucionActiva do
+        task.wait(0.05)
+    end
+
+    descubriendoEnCurso = false
+    return encontrado
 end
 
 local reiniciarHistorialLocal
 
-local function enviarPaqueteHibrido(datosTabla, maxIntentos)
+enviarPaqueteHibrido = function(datosTabla, maxIntentos)
     local intentos = maxIntentos or 2
     if bridgeLocalUrl then
         local okLocal, msLocal = enviarJsonSync(bridgeLocalUrl .. "/api/bot", datosTabla, intentos)
@@ -585,9 +697,21 @@ end
 
 local function aplicarComandoTabla(cmd, latencia)
     if type(cmd) ~= "table" or not cmd.action then return end
+
+    if type(cmd.lanIps) == "table" and #cmd.lanIps > 0 then
+        local nuevaLan = "http://" .. tostring(cmd.lanIps[1]) .. ":8765"
+        if estadoActual.lanUrl ~= nuevaLan then
+            estadoActual.lanUrl = nuevaLan
+            guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+        end
+    end
+
     local acc = string.lower(tostring(cmd.action))
 
-    if acc == "ping" then
+    if acc == "kill" then
+        detenerCompletamente(false)
+        return
+    elseif acc == "ping" then
         notificarPresenciaWeb("pong", {
             pingId = tostring(cmd.pingId or ""),
             pingMs = latencia,
@@ -662,7 +786,8 @@ local function procesarComandosControl()
         local puente = descubrirPuenteLocal()
         if puente then
             local t0 = os.clock()
-            local cuerpo = obtenerTextoHttp(puente .. "/api/bot?sinceSeq=" .. tostring(ultimoCmdSeqBridge), true)
+            local queryUrl = puente .. "/api/bot?botId=" .. HttpService:UrlEncode(stats.botId) .. "&sinceSeq=" .. tostring(ultimoCmdSeqBridge)
+            local cuerpo = obtenerTextoHttp(queryUrl, true)
             local latencia = math.floor((os.clock() - t0) * 1000)
             if cuerpo then
                 marcarEstadoRed(true, latencia)
@@ -717,6 +842,7 @@ task.spawn(function()
     local ultimoPing = os.clock()
     while ejecucionActiva do
         procesarComandosControl()
+        if not ejecucionActiva then break end
         if (os.clock() - ultimoPing) >= CONFIG.IntervaloHeartbeatSeg then
             ultimoPing = os.clock()
             notificarPresenciaWeb("bot_heartbeat")
@@ -726,7 +852,7 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 4. ESCÁNER 100% PASIVO (SIN require(), SIN getgc(), SIN GetDebugId())
+-- 5. ESCÁNER 100% PASIVO (SIN require(), SIN getgc(), SIN ANTICHEAT TRIGGER)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
@@ -891,7 +1017,6 @@ local function analizarTextoValor(texto, nombreLabel)
     return nil, 0, false, multEncontrado
 end
 
--- Lectura 100% pasiva de ValueBase/Attributes en ReplicatedStorage (nunca ejecuta require)
 local dbPasivaPets = {}
 local dbPasivaLista = false
 
@@ -1223,7 +1348,7 @@ local function escanearMapaSilencioso(orden)
 end
 
 -- ============================================================================
--- 5. SERVER HOPPER ZERO-REPEAT (SIEMPRE EN SERVERS DIFERENTES)
+-- 6. SERVER HOPPER ZERO-REPEAT (SIEMPRE EN SERVERS DIFERENTES)
 -- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
 
@@ -1477,7 +1602,7 @@ registrarConexion(TeleportService.TeleportInitFailed:Connect(function(jugador, t
 end))
 
 -- ============================================================================
--- 6. BUCLE PRINCIPAL CON RITMO NATURAL
+-- 7. BUCLE PRINCIPAL
 -- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -1503,6 +1628,7 @@ while ejecucionActiva do
             )
 
             local resultados = escanearMapaSilencioso(estadoActual)
+            if not ejecucionActiva then break end
 
             if #resultados > 0 then
                 stats.encontrados = (stats.encontrados or 0) + #resultados
@@ -1540,7 +1666,7 @@ while ejecucionActiva do
         task.wait(0.8)
     else
         actualizarHUD(
-            "Estado: DETENIDO (" .. tostring(contarVisitadosUnicos()) .. " servers únicos)",
+            "Estado: PAUSADO (" .. tostring(contarVisitadosUnicos()) .. " servers únicos)",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. (stats.escaneados or 0)
         )
