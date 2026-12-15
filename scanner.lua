@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER (MINI-HUD NO INVASIVO + ARCEUS X Y BOTONES VISIBLES)
+-- SAE ULTRA-FAST SCANNER (EXTRACTOR DE $/s + MULTIPLICADOR X + MINI-HUD)
 -- ============================================================================
 
 local HttpService = game:GetService("HttpService")
@@ -31,15 +31,14 @@ local PlaceId = game.PlaceId
 local saltando = false
 local ejecucionActiva = true
 local render3DActivo = false
+local ultimoIdOrden = ""
 
 -- ============================================================================
--- 1. CONTROL DE RENDERIZADO 3D (MANTIENE UI DEL JUEGO Y ARCEUS X VISIBLES)
+-- 1. CONTROL 3D (MANTIENE ARCEUS X Y BOTONES DEL JUEGO VISIBLES)
 -- ============================================================================
 local function aplicarEstado3D(activo)
     render3DActivo = activo
-    pcall(function()
-        RunService:Set3dRenderingEnabled(activo)
-    end)
+    pcall(function() RunService:Set3dRenderingEnabled(activo) end)
     if type(set3drendering) == "function" then
         pcall(set3drendering, activo)
     end
@@ -54,7 +53,7 @@ end
 aplicarEstado3D(false)
 
 -- ============================================================================
--- 2. MINI-HUD COMPACTO EN PLAYERGUI (NO TAPA ARCEUS X NI BOTONES DEL JUEGO)
+-- 2. MINI-HUD FLOTANTE EN PLAYERGUI
 -- ============================================================================
 local uiLabels = {}
 
@@ -71,14 +70,14 @@ local function crearMiniHUD()
         gui.Name = "SAE_MiniHUD"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = false
-        gui.DisplayOrder = 1 -- Bajo para que Arceus X y los menús del juego siempre estén encima
+        gui.DisplayOrder = 1
 
         local panel = Instance.new("Frame")
         panel.Name = "Panel"
-        panel.Size = UDim2.new(0, 340, 0, 84)
-        panel.Position = UDim2.new(0.5, -170, 0, 6)
+        panel.Size = UDim2.new(0, 330, 0, 80)
+        panel.Position = UDim2.new(0.5, -165, 0, 4)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-        panel.BackgroundTransparency = 0.12
+        panel.BackgroundTransparency = 0.1
         panel.BorderSizePixel = 0
         panel.Active = true
         panel.Parent = gui
@@ -92,9 +91,8 @@ local function crearMiniHUD()
         stroke.Thickness = 1.2
         stroke.Parent = panel
 
-        -- Barra superior del mini-panel (arrastrable)
         local topBar = Instance.new("Frame")
-        topBar.Size = UDim2.new(1, 0, 0, 24)
+        topBar.Size = UDim2.new(1, 0, 0, 22)
         topBar.BackgroundColor3 = Color3.fromRGB(22, 32, 56)
         topBar.BorderSizePixel = 0
         topBar.Parent = panel
@@ -104,21 +102,20 @@ local function crearMiniHUD()
         topCorner.Parent = topBar
 
         local titulo = Instance.new("TextLabel")
-        titulo.Size = UDim2.new(1, -110, 1, 0)
+        titulo.Size = UDim2.new(1, -105, 1, 0)
         titulo.Position = UDim2.new(0, 10, 0, 0)
         titulo.BackgroundTransparency = 1
         titulo.TextXAlignment = Enum.TextXAlignment.Left
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT | CONECTANDO..."
+        titulo.Text = "SAE BOT | SINCRONIZANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
-        -- Botón toggle 3D: OFF / ON
         local btn3D = Instance.new("TextButton")
-        btn3D.Size = UDim2.new(0, 62, 0, 18)
-        btn3D.Position = UDim2.new(1, -94, 0.5, -9)
+        btn3D.Size = UDim2.new(0, 60, 0, 16)
+        btn3D.Position = UDim2.new(1, -90, 0.5, -8)
         btn3D.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
         btn3D.TextColor3 = Color3.fromRGB(252, 211, 77)
         btn3D.Font = Enum.Font.Code
@@ -137,11 +134,10 @@ local function crearMiniHUD()
             btn3D.TextColor3 = render3DActivo and Color3.fromRGB(110, 231, 183) or Color3.fromRGB(252, 211, 77)
         end)
 
-        -- Botón minimizar/expandir mini-panel
         local minimizado = false
         local btnMin = Instance.new("TextButton")
-        btnMin.Size = UDim2.new(0, 22, 0, 18)
-        btnMin.Position = UDim2.new(1, -28, 0.5, -9)
+        btnMin.Size = UDim2.new(0, 20, 0, 16)
+        btnMin.Position = UDim2.new(1, -26, 0.5, -8)
         btnMin.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
         btnMin.TextColor3 = Color3.fromRGB(248, 250, 252)
         btnMin.Font = Enum.Font.Code
@@ -154,16 +150,15 @@ local function crearMiniHUD()
         btnMinCorner.CornerRadius = UDim.new(0, 5)
         btnMinCorner.Parent = btnMin
 
-        -- Cuerpo de textos del mini-panel
         local body = Instance.new("Frame")
-        body.Size = UDim2.new(1, -16, 1, -28)
-        body.Position = UDim2.new(0, 8, 0, 26)
+        body.Size = UDim2.new(1, -16, 1, -26)
+        body.Position = UDim2.new(0, 8, 0, 24)
         body.BackgroundTransparency = 1
         body.Parent = panel
 
         local function crearLinea(posY, color, texto)
             local lbl = Instance.new("TextLabel")
-            lbl.Size = UDim2.new(1, 0, 0, 17)
+            lbl.Size = UDim2.new(1, 0, 0, 16)
             lbl.Position = UDim2.new(0, 0, 0, posY)
             lbl.BackgroundTransparency = 1
             lbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -176,18 +171,17 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Listo")
-        uiLabels.objetivo = crearLinea(18, Color3.fromRGB(226, 232, 240), "Objetivo: Cargando...")
-        uiLabels.metricas = crearLinea(36, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Conectando con web...")
+        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: Cargando...")
+        uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 340, 0, 24) or UDim2.new(0, 340, 0, 84)
+            panel.Size = minimizado and UDim2.new(0, 330, 0, 22) or UDim2.new(0, 330, 0, 80)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
-        -- Soporte táctil y de ratón para arrastrar el mini-panel
         local arrastrando = false
         local inicioDrag, posInicial
         topBar.InputBegan:Connect(function(input)
@@ -287,9 +281,10 @@ local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     keywords = { "pegasus", "skeleton horse", "archangel", "world burner" },
     minPrice = 0
 })
+estadoActual.action = estadoActual.action or "start"
 
 -- ============================================================================
--- 4. RED DE BAJA LATENCIA (HILO DE SINCRONIZACIÓN PARALELO)
+-- 4. RED COMPATIBLE CON ANDROID / ARCEUS X Y PC
 -- ============================================================================
 local fnRequest = request
     or http_request
@@ -306,29 +301,25 @@ end
 
 local function urlSinCache(url)
     local sep = string.find(url, "?", 1, true) and "&" or "?"
-    return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.floor(os.clock() * 1000))
+    return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.random(1000, 9999))
 end
 
 local function obtenerTextoHttp(url, evitarCache)
     local destino = evitarCache and urlSinCache(url) or url
 
-    local okReq, resReq = hacerPeticion({
-        Url = destino,
-        Method = "GET",
-        Headers = {
-            ["Cache-Control"] = "no-cache, no-store",
-            ["Connection"] = "keep-alive"
-        }
-    })
-    if okReq and type(resReq) == "table" and resReq.StatusCode == 200 and resReq.Body then
-        return resReq.Body
-    end
-
     local okGet, resGet = pcall(function()
         return game:HttpGet(destino)
     end)
-    if okGet and resGet then
+    if okGet and type(resGet) == "string" then
         return resGet
+    end
+
+    local okReq, resReq = hacerPeticion({
+        Url = destino,
+        Method = "GET"
+    })
+    if okReq and type(resReq) == "table" and resReq.StatusCode == 200 and type(resReq.Body) == "string" then
+        return resReq.Body
     end
 
     return nil
@@ -340,13 +331,10 @@ local function enviarJsonAsync(url, datosTabla, callback)
         local ok, res = hacerPeticion({
             Url = url,
             Method = "POST",
-            Headers = {
-                ["Content-Type"] = "text/plain; charset=utf-8",
-                ["Connection"] = "keep-alive"
-            },
+            Headers = { ["Content-Type"] = "text/plain" },
             Body = payload
         })
-        local exito = ok and (type(res) ~= "table" or res.StatusCode == 200)
+        local exito = ok and (type(res) ~= "table" or (res.StatusCode >= 200 and res.StatusCode < 300))
         if not exito then
             exito = pcall(function()
                 HttpService:PostAsync(url, payload, Enum.HttpContentType.TextPlain)
@@ -356,13 +344,36 @@ local function enviarJsonAsync(url, datosTabla, callback)
     end)
 end
 
-local function procesarComandosControl()
-    local cuerpo = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=90s", true)
-    if not cuerpo or cuerpo == "" then return end
-
+local function marcarConectado()
     if uiLabels.titulo then
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | EN VIVO"
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | CONECTADO"
+        uiLabels.titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
     end
+end
+
+local function notificarPresenciaWeb(evento)
+    enviarJsonAsync(URL_DATOS, {
+        type = evento or "bot_connect",
+        botId = stats.botId,
+        jobId = tostring(game.JobId),
+        placeId = tostring(PlaceId),
+        escaneados = stats.escaneados,
+        hora = os.date("%H:%M:%S")
+    }, function(exito)
+        if exito then
+            marcarConectado()
+        end
+    end)
+end
+
+local function procesarComandosControl()
+    local cuerpo = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=15m", true)
+    if cuerpo == nil then
+        return
+    end
+
+    marcarConectado()
+    if cuerpo == "" then return end
 
     local huboCambio = false
     for linea in string.gmatch(cuerpo, "[^\r\n]+") do
@@ -370,27 +381,30 @@ local function procesarComandosControl()
             return HttpService:JSONDecode(linea)
         end)
         if ok and type(dato) == "table" and dato.event == "message" and dato.message then
-            local okMsg, cmd = pcall(function()
-                return HttpService:JSONDecode(dato.message)
-            end)
-            if okMsg and type(cmd) == "table" and cmd.action then
-                estadoActual.action = string.lower(tostring(cmd.action))
-                if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
-                if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
-                if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
-                if tonumber(cmd.minPrice) then estadoActual.minPrice = tonumber(cmd.minPrice) end
-                if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
-                    estadoActual.keywords = cmd.keywords
-                end
-                if cmd.refreshServers then
-                    guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
-                end
-                huboCambio = true
-            else
-                local simple = string.lower(tostring(dato.message)):gsub("%s+", "")
-                if simple == "start" or simple == "stop" then
-                    estadoActual.action = simple
+            if not (dato.id and dato.id == ultimoIdOrden) then
+                if dato.id then ultimoIdOrden = dato.id end
+                local okMsg, cmd = pcall(function()
+                    return HttpService:JSONDecode(dato.message)
+                end)
+                if okMsg and type(cmd) == "table" and cmd.action then
+                    estadoActual.action = string.lower(tostring(cmd.action))
+                    if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
+                    if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
+                    if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
+                    if tonumber(cmd.minPrice) then estadoActual.minPrice = tonumber(cmd.minPrice) end
+                    if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
+                        estadoActual.keywords = cmd.keywords
+                    end
+                    if cmd.refreshServers then
+                        guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
+                    end
                     huboCambio = true
+                else
+                    local simple = string.lower(tostring(dato.message)):gsub("%s+", "")
+                    if simple == "start" or simple == "stop" then
+                        estadoActual.action = simple
+                        huboCambio = true
+                    end
                 end
             end
         end
@@ -401,26 +415,24 @@ local function procesarComandosControl()
     end
 end
 
+procesarComandosControl()
+notificarPresenciaWeb("bot_connect")
+
 task.spawn(function()
+    local contadorPing = 0
     while ejecucionActiva do
         procesarComandosControl()
+        contadorPing += 1
+        if contadorPing >= 6 then
+            contadorPing = 0
+            notificarPresenciaWeb("bot_heartbeat")
+        end
         task.wait(CONFIG.IntervaloSyncBg)
     end
 end)
 
-local function notificarPresenciaWeb(evento)
-    enviarJsonAsync(URL_DATOS, {
-        type = evento or "bot_connect",
-        botId = stats.botId,
-        jobId = game.JobId,
-        placeId = tostring(PlaceId),
-        escaneados = stats.escaneados,
-        hora = os.date("%H:%M:%S")
-    })
-end
-
 -- ============================================================================
--- 5. ESCANEO ULTRARRÁPIDO DE PETS Y PRECIOS
+-- 5. EXTRACCIÓN RÁPIDA DE TASA ($/s), PRECIO Y MULTIPLICADOR (X...)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
@@ -428,97 +440,144 @@ local MULTIPLICADORES = {
 }
 
 local function textoANumero(texto)
-    local limpio = string.lower(tostring(texto)):gsub(",", ""):gsub("%$", ""):gsub("%s+", "")
+    local limpio = string.lower(tostring(texto)):gsub(",", ""):gsub("%$", ""):gsub("/s", ""):gsub("%s+", "")
     local numStr, sufijo = string.match(limpio, "(%d+%.?%d*)([a-z]*)")
     local base = tonumber(numStr)
     if not base then return 0 end
     return base * (MULTIPLICADORES[sufijo] or 1)
 end
 
-local function formatearNumeroPrecio(val)
+local function formatearNumeroCorto(val, conPorSegundo)
     local num = tonumber(val)
     if not num then return tostring(val) end
-    if num >= 1e15 then return (string.format("$%.2fQa", num / 1e15):gsub("%.00Qa", "Qa"))
-    elseif num >= 1e12 then return (string.format("$%.2fT", num / 1e12):gsub("%.00T", "T"))
-    elseif num >= 1e9 then return (string.format("$%.2fB", num / 1e9):gsub("%.00B", "B"))
-    elseif num >= 1e6 then return (string.format("$%.2fM", num / 1e6):gsub("%.00M", "M"))
-    elseif num >= 1e3 then return (string.format("$%.1fK", num / 1e3):gsub("%.0K", "K"))
-    else return "$" .. tostring(math.floor(num)) end
+    local res
+    if num >= 1e15 then res = string.format("$%.2fQa", num / 1e15):gsub("%.00Qa", "Qa")
+    elseif num >= 1e12 then res = string.format("$%.2fT", num / 1e12):gsub("%.00T", "T")
+    elseif num >= 1e9 then res = string.format("$%.2fB", num / 1e9):gsub("%.00B", "B")
+    elseif num >= 1e6 then res = string.format("$%.2fM", num / 1e6):gsub("%.00M", "M")
+    elseif num >= 1e3 then res = string.format("$%.2fK", num / 1e3):gsub("%.00K", "K")
+    else res = "$" .. tostring(math.floor(num)) end
+    return conPorSegundo and (res .. "/s") or res
 end
 
-local function esAtributoPrecio(nombre)
-    local n = string.lower(tostring(nombre))
-    if string.find(n, "sec", 1, true) or string.find(n, "mps", 1, true) or string.find(n, "income", 1, true) then
-        return false
-    end
-    return string.find(n, "price", 1, true) or string.find(n, "cost", 1, true)
-        or string.find(n, "value", 1, true) or string.find(n, "worth", 1, true)
-        or string.find(n, "precio", 1, true) or string.find(n, "cash", 1, true)
-end
-
-local function extraerPrecioDeTexto(texto)
-    if not texto or texto == "" then return nil end
+local function analizarTextoValor(texto)
+    if not texto or texto == "" then return nil, 0, false, nil end
     local limpio = string.gsub(texto, "\n", " ")
-    local lower = string.lower(limpio)
 
-    if string.find(lower, "/s", 1, true) or string.find(lower, "sec", 1, true) then
-        return nil
+    local multEncontrado = nil
+    local m1 = string.match(limpio, "[xX]%s*(%d+%.?%d*)")
+    local m2 = string.match(limpio, "(%d+%.?%d*)%s*[xX]")
+    local mNum = tonumber(m1 or m2)
+    if mNum and mNum > 0 and mNum < 10000 then
+        multEncontrado = string.format("X%.2f", mNum):gsub("%.00$", "")
     end
 
+    -- 1. Detectar tasa con /s (ej: $22.83B/s)
+    local conSlash = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*/s)")
+    if conSlash then
+        local p = conSlash:gsub("%s+", "")
+        return p, textoANumero(p), true, multEncontrado
+    end
+
+    -- 2. Detectar valor monetario directo (ej: $22.83B)
     local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
     if conDolar then
         local p = conDolar:gsub("%s+", "")
-        return p, textoANumero(p)
+        return p, textoANumero(p), false, multEncontrado
     end
 
-    local abreviado = string.match(limpio, "^%s*([%d%.,]+%s*[kKmMbBtTqQaAiIxXpPoOnNdDcC]+)%s*$")
-    if abreviado then
-        local p = "$" .. abreviado:gsub("%s+", "")
-        return p, textoANumero(p)
-    end
-
-    return nil
+    return nil, 0, false, multEncontrado
 end
 
-local function extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
+local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
+    local mejorRateTxt, mejorRateNum = nil, 0
+    local mejorPrecioTxt, mejorPrecioNum = nil, 0
+    local mejorMult = nil
+
+    local function procesarTexto(txt)
+        local valTxt, valNum, esPorSeg, mult = analizarTextoValor(txt)
+        if mult and not mejorMult then
+            mejorMult = mult
+        end
+        if valTxt then
+            if esPorSeg then
+                if valNum >= mejorRateNum then
+                    mejorRateTxt = valTxt
+                    mejorRateNum = valNum
+                end
+            else
+                if valNum >= mejorPrecioNum then
+                    mejorPrecioTxt = valTxt
+                    mejorPrecioNum = valNum
+                end
+            end
+        end
+    end
+
+    -- 1. Revisar BillboardGui / SurfaceGui asociado
     if guiPadre then
         for _, desc in ipairs(guiPadre:GetDescendants()) do
-            if desc:IsA("TextLabel") then
-                local pTxt, pNum = extraerPrecioDeTexto(desc.Text)
-                if pTxt then return pTxt, pNum end
+            if desc:IsA("TextLabel") and desc.Text ~= "" then
+                procesarTexto(desc.Text)
             end
         end
     end
 
-    if modeloPadre then
-        for attr, val in pairs(modeloPadre:GetAttributes()) do
-            if esAtributoPrecio(attr) and val ~= nil then
-                local num = tonumber(val) or textoANumero(val)
-                return formatearNumeroPrecio(val), num
-            end
-        end
-    end
-
-    for attr, val in pairs(obj:GetAttributes()) do
-        if esAtributoPrecio(attr) and val ~= nil then
+    -- 2. Revisar atributos y valores del modelo
+    local function revisarAtributos(inst)
+        for attr, val in pairs(inst:GetAttributes()) do
+            local a = string.lower(tostring(attr))
             local num = tonumber(val) or textoANumero(val)
-            return formatearNumeroPrecio(val), num
-        end
-    end
-
-    if modeloPadre then
-        for _, desc in ipairs(modeloPadre:GetDescendants()) do
-            if desc:IsA("ValueBase") and esAtributoPrecio(desc.Name) then
-                local num = tonumber(desc.Value) or textoANumero(desc.Value)
-                return formatearNumeroPrecio(desc.Value), num
-            elseif desc:IsA("TextLabel") then
-                local pTxt, pNum = extraerPrecioDeTexto(desc.Text)
-                if pTxt then return pTxt, pNum end
+            if num and num > 0 then
+                if string.find(a, "mult", 1, true) and not mejorMult then
+                    mejorMult = string.format("X%.2f", num):gsub("%.00$", "")
+                elseif string.find(a, "sec", 1, true) or string.find(a, "rate", 1, true) or string.find(a, "income", 1, true) or string.find(a, "mps", 1, true) then
+                    if num >= mejorRateNum then
+                        mejorRateNum = num
+                        mejorRateTxt = formatearNumeroCorto(num, true)
+                    end
+                elseif string.find(a, "price", 1, true) or string.find(a, "cost", 1, true) or string.find(a, "value", 1, true) then
+                    if num >= mejorPrecioNum then
+                        mejorPrecioNum = num
+                        mejorPrecioTxt = formatearNumeroCorto(num, false)
+                    end
+                end
             end
         end
     end
 
-    return "No visible", 0
+    revisarAtributos(obj)
+    if modeloPadre then
+        revisarAtributos(modeloPadre)
+        for _, desc in ipairs(modeloPadre:GetDescendants()) do
+            if desc:IsA("TextLabel") and desc.Text ~= "" then
+                procesarTexto(desc.Text)
+            elseif desc:IsA("ValueBase") then
+                local n = string.lower(desc.Name)
+                local num = tonumber(desc.Value) or textoANumero(desc.Value)
+                if num and num > 0 then
+                    if string.find(n, "mult", 1, true) and not mejorMult then
+                        mejorMult = string.format("X%.2f", num):gsub("%.00$", "")
+                    elseif string.find(n, "sec", 1, true) or string.find(n, "rate", 1, true) or string.find(n, "income", 1, true) then
+                        if num >= mejorRateNum then
+                            mejorRateNum = num
+                            mejorRateTxt = formatearNumeroCorto(num, true)
+                        end
+                    elseif string.find(n, "price", 1, true) or string.find(n, "cost", 1, true) then
+                        if num >= mejorPrecioNum then
+                            mejorPrecioNum = num
+                            mejorPrecioTxt = formatearNumeroCorto(num, false)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local displayPrincipal = mejorRateTxt or (mejorPrecioTxt and (mejorPrecioTxt .. "/s")) or "$0/s"
+    local numeroPrincipal = mejorRateNum > 0 and mejorRateNum or mejorPrecioNum
+
+    return displayPrincipal, numeroPrincipal, (mejorMult or "X1.00")
 end
 
 local function prepararKeywordsLower(keywords)
@@ -604,7 +663,7 @@ local function escanearMapaInstantaneo(orden)
         local clave = tostring(contenedor:GetDebugId()) .. "_" .. petMatch
         if yaRegistrados[clave] then return end
 
-        local precioTxt, precioNum = extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
+        local precioTxt, precioNum, multTxt = extraerDatosHuevo(obj, guiPadre, modeloPadre)
         if minPrice > 0 and precioNum > 0 and precioNum < minPrice then
             return
         end
@@ -613,8 +672,9 @@ local function escanearMapaInstantaneo(orden)
         table.insert(encontrados, {
             pet = nombreVisible or petMatch,
             precio = precioTxt,
+            multiplicador = multTxt,
             precioNum = precioNum,
-            detalle = "Zona: " .. orden.zona
+            detalle = orden.zona
         })
     end
 
@@ -799,8 +859,6 @@ if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
-notificarPresenciaWeb("bot_connect")
-
 while ejecucionActiva do
     local nombrePet = estadoActual.pet == "ALL" and ("Todas (" .. #estadoActual.keywords .. ")") or estadoActual.pet
     local etiquetaObjetivo = estadoActual.mundo .. " - " .. estadoActual.zona .. " - " .. nombrePet
@@ -822,7 +880,7 @@ while ejecucionActiva do
             guardarJsonLocal(ARCHIVO_STATS, stats)
 
             actualizarHUD(
-                "Estado: ¡HALLAZGO (" .. resultados[1].precio .. ")!",
+                "Estado: ¡HALLAZGO (" .. resultados[1].precio .. " " .. resultados[1].multiplicador .. ")!",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. stats.encontrados
             )
@@ -832,6 +890,7 @@ while ejecucionActiva do
                 botId = stats.botId,
                 jobId = tostring(game.JobId),
                 placeId = tostring(PlaceId),
+                timestamp = os.time(),
                 joinUrl = "roblox://placeId=" .. tostring(PlaceId) .. "&gameInstanceId=" .. tostring(game.JobId),
                 luaTeleport = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%s, %q, game.Players.LocalPlayer)', tostring(PlaceId), tostring(game.JobId)),
                 mundo = estadoActual.mundo,
