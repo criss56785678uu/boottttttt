@@ -1,6 +1,12 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER (AUDITADO: SIN GETDEBUGID + CURSOR + PARSER $/s)
+-- SAE ULTRA-FAST SCANNER v6 (ACK INSTANTÁNEO + TELEPORT STATE + E2E TEST)
 -- ============================================================================
+
+local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
+if type(envGlobal.SAE_DETENER_INSTANCIA) == "function" then
+    pcall(envGlobal.SAE_DETENER_INSTANCIA)
+    task.wait(0.15)
+end
 
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -12,9 +18,10 @@ local UserInputService = game:GetService("UserInputService")
 local CONFIG = {
     Canal = "sae-huevos-privado-94821", -- Debe coincidir exactamente con index.html
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
-    TiempoEsperaSpawn = 0.65,
-    IntervaloSyncBg = 1.6,
-    MaxHistorial = 160,
+    TiempoEsperaSpawn = 0.7,
+    IntervaloSyncBg = 1.8,
+    IntervaloHeartbeatSeg = 9,
+    ExpiracionServidorSeg = 600,
     MaxPaginasAPI = 4,
     CacheServidoresSeg = 120
 }
@@ -22,19 +29,40 @@ local CONFIG = {
 local URL_DATOS = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache.json"
-local ARCHIVO_ESTADO = "sae_estado_local.json"
-local ARCHIVO_STATS = "sae_stats.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v6.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v6.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v6.json"
+local ARCHIVO_STATS = "sae_stats_v6.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
 local ejecucionActiva = true
 local render3DActivo = false
 local idsOrdenesVistas = {}
+local listaOrdenesVistas = {}
+local metodoHttpDetectado = "Ninguno"
+local ultimoErrorHttp = ""
+local conexionesActivas = {}
+
+math.randomseed(os.time() + math.floor(os.clock() * 10000))
+
+local function registrarConexion(conn)
+    if conn then
+        table.insert(conexionesActivas, conn)
+    end
+    return conn
+end
+
+envGlobal.SAE_DETENER_INSTANCIA = function()
+    ejecucionActiva = false
+    for _, conn in ipairs(conexionesActivas) do
+        pcall(function() conn:Disconnect() end)
+    end
+    conexionesActivas = {}
+end
 
 -- ============================================================================
--- 1. CONTROL 3D (MANTIENE ARCEUS X Y BOTONES DEL JUEGO VISIBLES)
+-- 1. CONTROL 3D (AHORRA CPU/GPU SIN OCULTAR BOTONES DEL JUEGO)
 -- ============================================================================
 local function aplicarEstado3D(activo)
     render3DActivo = activo
@@ -61,7 +89,7 @@ local function crearMiniHUD()
     task.spawn(function()
         local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
         local pg = plr:WaitForChild("PlayerGui", 15)
-        if not pg then return end
+        if not pg or not ejecucionActiva then return end
 
         local viejo = pg:FindFirstChild("SAE_MiniHUD")
         if viejo then pcall(function() viejo:Destroy() end) end
@@ -74,10 +102,10 @@ local function crearMiniHUD()
 
         local panel = Instance.new("Frame")
         panel.Name = "Panel"
-        panel.Size = UDim2.new(0, 340, 0, 82)
-        panel.Position = UDim2.new(0.5, -170, 0, 4)
+        panel.Size = UDim2.new(0, 360, 0, 84)
+        panel.Position = UDim2.new(0.5, -180, 0, 4)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-        panel.BackgroundTransparency = 0.08
+        panel.BackgroundTransparency = 0.06
         panel.BorderSizePixel = 0
         panel.Active = true
         panel.Parent = gui
@@ -88,7 +116,7 @@ local function crearMiniHUD()
 
         local stroke = Instance.new("UIStroke")
         stroke.Color = Color3.fromRGB(59, 130, 246)
-        stroke.Thickness = 1.2
+        stroke.Thickness = 1.3
         stroke.Parent = panel
 
         local topBar = Instance.new("Frame")
@@ -109,7 +137,7 @@ local function crearMiniHUD()
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT | CONECTANDO..."
+        titulo.Text = "SAE BOT v6 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
@@ -171,14 +199,14 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Iniciando...")
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Sincronizando...")
         uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: Mundo 1 - Angels & Demons")
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 340, 0, 22) or UDim2.new(0, 340, 0, 82)
+            panel.Size = minimizado and UDim2.new(0, 360, 0, 22) or UDim2.new(0, 360, 0, 84)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
@@ -191,17 +219,17 @@ local function crearMiniHUD()
                 posInicial = panel.Position
             end
         end)
-        UserInputService.InputChanged:Connect(function(input)
+        registrarConexion(UserInputService.InputChanged:Connect(function(input)
             if arrastrando and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
                 local delta = input.Position - inicioDrag
                 panel.Position = UDim2.new(posInicial.X.Scale, posInicial.X.Offset + delta.X, posInicial.Y.Scale, posInicial.Y.Offset + delta.Y)
             end
-        end)
-        UserInputService.InputEnded:Connect(function(input)
+        end))
+        registrarConexion(UserInputService.InputEnded:Connect(function(input)
             if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
                 arrastrando = false
             end
-        end)
+        end))
 
         gui.Parent = pg
     end)
@@ -216,31 +244,8 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 3. PERSISTENCIA EN TELEPORT (SIN CACHÉ DE GITHUB) Y ARCHIVOS LOCALES
+-- 3. PERSISTENCIA EN TELEPORT (DISCO + MEMORIA DE ARRANQUE)
 -- ============================================================================
-local function asegurarAutoEjecucion()
-    local loaderCode = string.format('loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))()', CONFIG.UrlScript)
-
-    if type(writefile) == "function" then
-        pcall(function()
-            if type(isfolder) == "function" and not isfolder("autoexec") and type(makefolder) == "function" then
-                makefolder("autoexec")
-            end
-            writefile("autoexec/sae_autoboot.lua", loaderCode)
-        end)
-    end
-
-    local queueTeleport = queue_on_teleport
-        or (type(syn) == "table" and syn.queue_on_teleport)
-        or (type(fluxus) == "table" and fluxus.queue_on_teleport)
-
-    if type(queueTeleport) == "function" then
-        pcall(queueTeleport, loaderCode)
-    end
-end
-
-asegurarAutoEjecucion()
-
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
         local ok, contenido = pcall(readfile, archivo)
@@ -264,35 +269,121 @@ local function guardarJsonLocal(archivo, tabla)
     end
 end
 
+local bootPrevio = nil
+if type(envGlobal.SAE_BOOT_JSON) == "string" and envGlobal.SAE_BOOT_JSON ~= "" then
+    local okB, parsedB = pcall(function()
+        return HttpService:JSONDecode(envGlobal.SAE_BOOT_JSON)
+    end)
+    if okB and type(parsedB) == "table" then
+        bootPrevio = parsedB
+    end
+end
+
+local localPlrInit = Players.LocalPlayer
+local sufijoCuenta = localPlrInit and tostring(math.abs(localPlrInit.UserId) % 10000) or tostring(math.random(1000, 9999))
+
 local stats = leerJsonLocal(ARCHIVO_STATS, {
-    botId = "bot-" .. tostring(math.random(1000, 9999)),
-    escaneados = 0,
-    encontrados = 0
+    botId = (bootPrevio and bootPrevio.botId) or ("bot-" .. sufijoCuenta .. "-" .. tostring(math.random(10, 99))),
+    escaneados = (bootPrevio and tonumber(bootPrevio.escaneados)) or 0,
+    encontrados = (bootPrevio and tonumber(bootPrevio.encontrados)) or 0
 })
-if not stats.botId then
-    stats.botId = "bot-" .. tostring(math.random(1000, 9999))
+if bootPrevio then
+    if bootPrevio.botId then stats.botId = bootPrevio.botId end
+    stats.escaneados = math.max(stats.escaneados or 0, tonumber(bootPrevio.escaneados) or 0)
+    stats.encontrados = math.max(stats.encontrados or 0, tonumber(bootPrevio.encontrados) or 0)
 end
 
 local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
-    action = "start",
-    mundo = "Mundo 1",
-    zona = "Angels & Demons",
-    pet = "ALL",
-    keywords = { "pegasus", "skeleton horse", "archangel", "world burner" },
-    minPrice = 0,
-    ultimoTsControl = 0
+    action = (bootPrevio and bootPrevio.action) or "start",
+    mundo = (bootPrevio and bootPrevio.mundo) or "Mundo 1",
+    zona = (bootPrevio and bootPrevio.zona) or "Angels & Demons",
+    pet = (bootPrevio and bootPrevio.pet) or "ALL",
+    keywords = (bootPrevio and bootPrevio.keywords) or { "pegasus", "skeleton horse", "archangel", "world burner" },
+    minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
+    ultimoTsControl = 0,
+    idsVistos = {}
 })
 estadoActual.action = estadoActual.action or "start"
 estadoActual.ultimoTsControl = tonumber(estadoActual.ultimoTsControl) or 0
 
+-- Validar que el cursor temporal no esté corrupto ni expirado (>12h)
+local ahoraEpoch = os.time()
+if estadoActual.ultimoTsControl > (ahoraEpoch + 120) or (ahoraEpoch - estadoActual.ultimoTsControl) > 43200 then
+    estadoActual.ultimoTsControl = 0
+end
+
+if type(estadoActual.idsVistos) == "table" then
+    for _, id in ipairs(estadoActual.idsVistos) do
+        idsOrdenesVistas[tostring(id)] = true
+        table.insert(listaOrdenesVistas, tostring(id))
+    end
+end
+
+local function registrarOrdenVista(msgId)
+    idsOrdenesVistas[msgId] = true
+    table.insert(listaOrdenesVistas, msgId)
+    while #listaOrdenesVistas > 40 do
+        local viejo = table.remove(listaOrdenesVistas, 1)
+        if viejo then
+            idsOrdenesVistas[viejo] = nil
+        end
+    end
+    estadoActual.idsVistos = listaOrdenesVistas
+end
+
+local function asegurarAutoEjecucion()
+    local bootJson = HttpService:JSONEncode({
+        botId = stats.botId,
+        escaneados = stats.escaneados or 0,
+        encontrados = stats.encontrados or 0,
+        action = estadoActual.action or "start",
+        mundo = estadoActual.mundo,
+        zona = estadoActual.zona,
+        pet = estadoActual.pet,
+        keywords = estadoActual.keywords,
+        minPrice = estadoActual.minPrice
+    })
+
+    local loaderCode = string.format(
+        '((type(getgenv)=="function" and getgenv()) or _G).SAE_BOOT_JSON=%q;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
+        bootJson,
+        CONFIG.UrlScript
+    )
+
+    if type(writefile) == "function" then
+        pcall(function()
+            if type(isfolder) == "function" and not isfolder("autoexec") and type(makefolder) == "function" then
+                makefolder("autoexec")
+            end
+            writefile("autoexec/sae_autoboot.lua", loaderCode)
+        end)
+    end
+
+    local queueTeleport = queue_on_teleport
+        or (type(syn) == "table" and syn.queue_on_teleport)
+        or (type(fluxus) == "table" and fluxus.queue_on_teleport)
+
+    if type(queueTeleport) == "function" then
+        pcall(queueTeleport, loaderCode)
+    end
+end
+
+asegurarAutoEjecucion()
+
 -- ============================================================================
--- 4. CAPA DE RED BLINDADA + CURSOR DE CONTROL + PRUEBA PING/PONG
+-- 4. CAPA DE RED BLINDADA + ACK DE ÓRDENES + AUTODIAGNÓSTICO
 -- ============================================================================
 local fnRequest = request
     or http_request
     or (type(http) == "table" and http.request)
     or (type(syn) == "table" and syn.request)
     or (type(fluxus) == "table" and fluxus.request)
+
+if fnRequest ~= nil then
+    metodoHttpDetectado = "request()"
+elseif type(game.HttpGet) == "function" then
+    metodoHttpDetectado = "HttpGet()"
+end
 
 local function llamarRequest(opciones)
     if fnRequest ~= nil then
@@ -306,6 +397,16 @@ local function urlSinCache(url)
     return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.random(1000, 9999))
 end
 
+local function esRespuestaExitosa(res)
+    if type(res) ~= "table" then return false, 0 end
+    local code = tonumber(res.StatusCode or res.status_code or res.Status) or 0
+    local flagOk = (res.Success == true or res.success == true)
+    if (code >= 200 and code < 300) or (flagOk and code == 0) then
+        return true, (code > 0 and code or 200)
+    end
+    return false, code
+end
+
 local function obtenerTextoHttp(url, evitarCache)
     local destino = evitarCache and urlSinCache(url) or url
 
@@ -314,10 +415,16 @@ local function obtenerTextoHttp(url, evitarCache)
         Method = "GET"
     })
     if okReq and type(resReq) == "table" then
-        local code = tonumber(resReq.StatusCode or resReq.status_code or resReq.Status) or 0
+        local exito, code = esRespuestaExitosa(resReq)
         local body = resReq.Body or resReq.body
-        if code >= 200 and code < 300 and type(body) == "string" then
+        if exito and type(body) == "string" then
+            metodoHttpDetectado = "request()"
+            ultimoErrorHttp = ""
             return body, code
+        end
+        if code > 0 then
+            ultimoErrorHttp = "HTTP " .. tostring(code)
+            return nil, code
         end
     end
 
@@ -325,28 +432,41 @@ local function obtenerTextoHttp(url, evitarCache)
         return game:HttpGet(destino)
     end)
     if okGet and type(resGet) == "string" then
+        metodoHttpDetectado = "HttpGet()"
+        ultimoErrorHttp = ""
         return resGet, 200
     end
 
+    ultimoErrorHttp = "GET_FAIL"
     return nil, 0
 end
 
-local function enviarJsonSync(url, datosTabla)
+local function enviarJsonSync(url, datosTabla, maxIntentos)
+    local intentos = maxIntentos or 1
     local payload = HttpService:JSONEncode(datosTabla)
-    local inicio = os.clock()
 
-    local okReq, resReq = llamarRequest({
-        Url = url,
-        Method = "POST",
-        Headers = {
-            ["Content-Type"] = "text/plain"
-        },
-        Body = payload
-    })
-    if okReq and type(resReq) == "table" then
-        local code = tonumber(resReq.StatusCode or resReq.status_code or resReq.Status) or 0
-        if code >= 200 and code < 300 then
-            return true, math.floor((os.clock() - inicio) * 1000)
+    for intento = 1, intentos do
+        local inicio = os.clock()
+        local okReq, resReq = llamarRequest({
+            Url = url,
+            Method = "POST",
+            Headers = {
+                ["Content-Type"] = "text/plain"
+            },
+            Body = payload
+        })
+        if okReq and type(resReq) == "table" then
+            local exito, code = esRespuestaExitosa(resReq)
+            if exito then
+                ultimoErrorHttp = ""
+                return true, math.floor((os.clock() - inicio) * 1000)
+            end
+            ultimoErrorHttp = "POST_" .. tostring(code)
+        else
+            ultimoErrorHttp = "POST_ERR"
+        end
+        if intento < intentos then
+            task.wait(0.25 * intento)
         end
     end
 
@@ -355,24 +475,26 @@ end
 
 local function enviarJsonAsync(url, datosTabla, callback)
     task.spawn(function()
-        local exito, ms = enviarJsonSync(url, datosTabla)
+        local exito, ms = enviarJsonSync(url, datosTabla, 2)
         if callback then
             callback(exito, ms)
         end
     end)
 end
 
-local function marcarEstadoRed(conectado, latenciaMs)
+local function marcarEstadoRed(conectado, latenciaMs, detalleError)
     if not uiLabels.titulo then return end
     if conectado then
         local sufijo = latenciaMs and (" (" .. tostring(latenciaMs) .. "ms)") or ""
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | CONECTADO" .. sufijo
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | ONLINE" .. sufijo
         uiLabels.titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
     else
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | REINTENTANDO RED..."
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. (detalleError or "REINTENTANDO...")
         uiLabels.titulo.TextColor3 = Color3.fromRGB(252, 211, 77)
     end
 end
+
+local ejecutarAutodiagnosticoInterno
 
 local function notificarPresenciaWeb(evento, extra)
     local datos = {
@@ -380,7 +502,12 @@ local function notificarPresenciaWeb(evento, extra)
         botId = stats.botId,
         jobId = tostring(game.JobId),
         placeId = tostring(PlaceId),
-        escaneados = stats.escaneados,
+        escaneados = stats.escaneados or 0,
+        encontrados = stats.encontrados or 0,
+        httpMethod = metodoHttpDetectado,
+        actionActual = estadoActual.action,
+        zonaActual = estadoActual.zona,
+        petActual = estadoActual.pet,
         hora = os.date("%H:%M:%S")
     }
     if type(extra) == "table" then
@@ -391,92 +518,142 @@ local function notificarPresenciaWeb(evento, extra)
     enviarJsonAsync(URL_DATOS, datos, function(exito, ms)
         if exito then
             marcarEstadoRed(true, ms)
+        else
+            marcarEstadoRed(false, nil, "ERROR POST (" .. (ultimoErrorHttp ~= "" and ultimoErrorHttp or metodoHttpDetectado) .. ")")
         end
     end)
 end
 
+local syncEnCurso = false
+
 local function procesarComandosControl()
-    local sinceParam = (estadoActual.ultimoTsControl and estadoActual.ultimoTsControl > 0)
-        and tostring(estadoActual.ultimoTsControl)
-        or "30s"
+    if syncEnCurso or not ejecucionActiva then return end
+    syncEnCurso = true
 
-    local t0 = os.clock()
-    local cuerpo, status = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=" .. sinceParam, true)
-    if cuerpo == nil then
-        marcarEstadoRed(false)
-        if status == 429 then
-            task.wait(4)
-        end
-        return
-    end
+    local okSync = pcall(function()
+        local sinceParam = (estadoActual.ultimoTsControl and estadoActual.ultimoTsControl > 0)
+            and tostring(math.max(1, estadoActual.ultimoTsControl - 1))
+            or "60s"
 
-    local latencia = math.floor((os.clock() - t0) * 1000)
-    marcarEstadoRed(true, latencia)
-
-    if cuerpo == "" then return end
-
-    local huboCambio = false
-    for linea in string.gmatch(cuerpo, "[^\r\n]+") do
-        local ok, dato = pcall(function()
-            return HttpService:JSONDecode(linea)
-        end)
-        if ok and type(dato) == "table" and dato.event == "message" and dato.message then
-            local msgTime = tonumber(dato.time) or 0
-            if msgTime > (estadoActual.ultimoTsControl or 0) then
-                estadoActual.ultimoTsControl = msgTime
-                huboCambio = true
+        local t0 = os.clock()
+        local cuerpo, status = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=" .. sinceParam, true)
+        if cuerpo == nil then
+            marcarEstadoRed(false, nil, status == 429 and "LÍMITE 429 (ESPERA)" or "SIN CONEXIÓN HTTP")
+            if status == 429 then
+                task.wait(4)
             end
+            return
+        end
 
-            local msgId = tostring(dato.id or dato.message)
-            if not idsOrdenesVistas[msgId] then
-                idsOrdenesVistas[msgId] = true
+        local latencia = math.floor((os.clock() - t0) * 1000)
+        marcarEstadoRed(true, latencia)
 
-                local okMsg, cmd = pcall(function()
-                    return HttpService:JSONDecode(dato.message)
-                end)
-                if okMsg and type(cmd) == "table" and cmd.action then
-                    local acc = string.lower(tostring(cmd.action))
+        if cuerpo == "" then return end
 
-                    if acc == "ping" then
-                        notificarPresenciaWeb("pong", { pingId = tostring(cmd.pingId or "") })
-                    elseif acc == "start" or acc == "stop" then
-                        estadoActual.action = acc
-                        if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
-                        if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
-                        if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
-                        if tonumber(cmd.minPrice) then estadoActual.minPrice = tonumber(cmd.minPrice) end
-                        if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
-                            estadoActual.keywords = cmd.keywords
+        local huboCambio = false
+        for linea in string.gmatch(cuerpo, "[^\r\n]+") do
+            local ok, dato = pcall(function()
+                return HttpService:JSONDecode(linea)
+            end)
+            if ok and type(dato) == "table" and dato.event == "message" and dato.message then
+                local msgTime = tonumber(dato.time) or 0
+                if msgTime > (estadoActual.ultimoTsControl or 0) then
+                    estadoActual.ultimoTsControl = msgTime
+                    huboCambio = true
+                end
+
+                local msgId = tostring(dato.id or dato.message)
+                if not idsOrdenesVistas[msgId] then
+                    registrarOrdenVista(msgId)
+                    huboCambio = true
+
+                    local okMsg, cmd = pcall(function()
+                        return HttpService:JSONDecode(dato.message)
+                    end)
+                    if okMsg and type(cmd) == "table" and cmd.action then
+                        local acc = string.lower(tostring(cmd.action))
+
+                        if acc == "ping" then
+                            local diagRes = type(ejecutarAutodiagnosticoInterno) == "function"
+                                and ejecutarAutodiagnosticoInterno()
+                                or "OK"
+                            notificarPresenciaWeb("pong", {
+                                pingId = tostring(cmd.pingId or ""),
+                                pingMs = latencia,
+                                selfTest = diagRes
+                            })
+                        elseif acc == "test_finding" then
+                            enviarJsonAsync(URL_DATOS, {
+                                type = "hallazgo",
+                                isTest = true,
+                                testId = tostring(cmd.testId or ""),
+                                botId = stats.botId,
+                                jobId = tostring(game.JobId),
+                                placeId = tostring(PlaceId),
+                                timestamp = os.time(),
+                                joinUrl = "roblox://placeId=" .. tostring(PlaceId) .. "&gameInstanceId=" .. tostring(game.JobId),
+                                luaTeleport = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%s, %q, game.Players.LocalPlayer)', tostring(PlaceId), tostring(game.JobId)),
+                                mundo = estadoActual.mundo,
+                                zona = estadoActual.zona,
+                                hora = os.date("%H:%M:%S"),
+                                escaneados = stats.escaneados,
+                                hallazgos = {
+                                    {
+                                        pet = "TEST_E2E_BOT",
+                                        precio = "$99.99B/s",
+                                        multiplicador = "X9.99",
+                                        detalle = estadoActual.zona
+                                    }
+                                }
+                            })
+                        elseif acc == "start" or acc == "stop" then
+                            estadoActual.action = acc
+                            if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
+                            if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
+                            if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
+                            if tonumber(cmd.minPrice) ~= nil then estadoActual.minPrice = tonumber(cmd.minPrice) end
+                            if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
+                                estadoActual.keywords = cmd.keywords
+                            end
+                            if cmd.refreshServers then
+                                guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
+                            end
+                            asegurarAutoEjecucion()
+                            notificarPresenciaWeb("cmd_ack", {
+                                ackAction = acc,
+                                ackTs = tonumber(cmd.ts) or 0,
+                                ackMs = latencia
+                            })
                         end
-                        if cmd.refreshServers then
-                            guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
+                    else
+                        local simple = string.lower(tostring(dato.message)):gsub("%s+", "")
+                        if simple == "start" or simple == "stop" then
+                            estadoActual.action = simple
+                            notificarPresenciaWeb("cmd_ack", { ackAction = simple })
                         end
-                        huboCambio = true
-                    end
-                else
-                    local simple = string.lower(tostring(dato.message)):gsub("%s+", "")
-                    if simple == "start" or simple == "stop" then
-                        estadoActual.action = simple
-                        huboCambio = true
                     end
                 end
             end
         end
-    end
 
-    if huboCambio then
-        guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+        if huboCambio then
+            guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+        end
+    end)
+
+    syncEnCurso = false
+    if not okSync then
+        marcarEstadoRed(false, nil, "RECUPERANDO SYNC...")
     end
 end
 
 task.spawn(function()
     notificarPresenciaWeb("bot_connect")
-    local contadorPing = 0
+    local ultimoPing = os.clock()
     while ejecucionActiva do
         procesarComandosControl()
-        contadorPing += 1
-        if contadorPing >= 5 then
-            contadorPing = 0
+        if (os.clock() - ultimoPing) >= CONFIG.IntervaloHeartbeatSeg then
+            ultimoPing = os.clock()
             notificarPresenciaWeb("bot_heartbeat")
         end
         task.wait(CONFIG.IntervaloSyncBg)
@@ -484,12 +661,20 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. EXTRACCIÓN SEGURA DE TASA ($/s), PRECIO Y MULTIPLICADOR (X...)
+-- 5. EXTRACCIÓN DE TASA ($/s), PRECIO Y MULTIPLICADOR (RICHTEXT + ADORNEE)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
     qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33
 }
+
+local function limpiarRichText(texto)
+    local s = tostring(texto or "")
+    s = s:gsub("<[^>]+>", " ")
+    s = s:gsub("\n", " ")
+    s = s:gsub("%s+", " ")
+    return s:match("^%s*(.-)%s*$") or ""
+end
 
 local function obtenerIdUnico(inst)
     local ok, id = pcall(function()
@@ -502,7 +687,7 @@ local function obtenerIdUnico(inst)
 end
 
 local function textoANumero(texto)
-    local limpio = string.lower(tostring(texto)):gsub(",", ""):gsub("%$", ""):gsub("/s", ""):gsub("%s+", "")
+    local limpio = string.lower(limpiarRichText(texto)):gsub(",", ""):gsub("%$", ""):gsub("/sec", ""):gsub("/s", ""):gsub("%s+", "")
     local numStr, sufijo = string.match(limpio, "(%d+%.?%d*)([a-z]*)")
     local base = tonumber(numStr)
     if not base then return 0 end
@@ -522,11 +707,10 @@ local function formatearNumeroCorto(val, conPorSegundo)
     return conPorSegundo and (res .. "/s") or res
 end
 
-local function analizarTextoValor(texto)
-    if not texto or texto == "" then return nil, 0, false, nil end
-    local limpio = string.gsub(texto, "\n", " ")
+local function analizarTextoValor(texto, nombreLabel)
+    local limpio = limpiarRichText(texto)
+    if limpio == "" then return nil, 0, false, nil end
 
-    -- Frontera no-letra para evitar falsos positivos como "Box2" -> "X2"
     local multEncontrado = nil
     local padded = " " .. limpio .. " "
     local m1 = string.match(padded, "[^%a][xX]%s*(%d+%.?%d*)")
@@ -536,10 +720,9 @@ local function analizarTextoValor(texto)
         multEncontrado = string.format("X%.2f", mNum):gsub("%.00$", "")
     end
 
-    -- 1. Detectar tasa con /s (con o sin $, ej: "$22.83B/s" o "22.83B/s")
-    local conSlash = string.match(limpio, "(%$?%s*[%d%.,]+%s*[a-zA-Z]*%s*/%s*[sS])")
+    local conSlash = string.match(limpio, "(%$?%s*[%d%.,]+%s*[a-zA-Z]*%s*/%s*[sS][eE]?[cC]?)")
     if conSlash then
-        local p = conSlash:gsub("%s+", "")
+        local p = conSlash:gsub("%s+", ""):gsub("/[sS][eE][cC]$", "/s"):gsub("/[sS]$", "/s")
         if string.sub(p, 1, 1) ~= "$" then
             p = "$" .. p
         end
@@ -549,7 +732,6 @@ local function analizarTextoValor(texto)
         end
     end
 
-    -- 2. Detectar valor monetario directo (ej: "$22.83B")
     local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
     if conDolar then
         local p = conDolar:gsub("%s+", "")
@@ -559,7 +741,31 @@ local function analizarTextoValor(texto)
         end
     end
 
+    if nombreLabel and nombreLabel ~= "" then
+        local nl = string.lower(nombreLabel)
+        local esRate = string.find(nl, "rate", 1, true) or string.find(nl, "sec", 1, true)
+            or string.find(nl, "income", 1, true) or string.find(nl, "cash", 1, true)
+            or string.find(nl, "money", 1, true) or string.find(nl, "earn", 1, true)
+        local esPrice = string.find(nl, "price", 1, true) or string.find(nl, "cost", 1, true)
+        if esRate or esPrice then
+            local num = textoANumero(limpio)
+            if num > 0 then
+                return formatearNumeroCorto(num, esRate), num, esRate, multEncontrado
+            end
+        end
+    end
+
     return nil, 0, false, multEncontrado
+end
+
+ejecutarAutodiagnosticoInterno = function()
+    local v1, n1, s1, m1 = analizarTextoValor('<font color="#00ff00"><b>$22.83B/s</b></font> X3.03', "Rate")
+    local v2, n2 = analizarTextoValor("150M", "CashPerSec")
+    local fsOk = type(writefile) == "function" and type(readfile) == "function"
+    if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" and v2 == "$150M/s" and n2 == 1.5e8 then
+        return "Parser:OK | FS:" .. (fsOk and "OK" or "MEM")
+    end
+    return "Parser:WARN"
 end
 
 local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
@@ -567,8 +773,8 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
     local mejorPrecioTxt, mejorPrecioNum = nil, 0
     local mejorMult = nil
 
-    local function procesarTexto(txt)
-        local valTxt, valNum, esPorSeg, mult = analizarTextoValor(txt)
+    local function procesarTexto(txt, nombreLabel)
+        local valTxt, valNum, esPorSeg, mult = analizarTextoValor(txt, nombreLabel)
         if mult and not mejorMult then
             mejorMult = mult
         end
@@ -590,13 +796,15 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
     if guiPadre then
         for _, desc in ipairs(guiPadre:GetDescendants()) do
             if desc:IsA("TextLabel") and desc.Text ~= "" then
-                procesarTexto(desc.Text)
+                procesarTexto(desc.Text, desc.Name)
             end
         end
     end
 
     local function revisarAtributos(inst)
-        for attr, val in pairs(inst:GetAttributes()) do
+        local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
+        if not okAttr or type(attrs) ~= "table" then return end
+        for attr, val in pairs(attrs) do
             local a = string.lower(tostring(attr))
             local num = tonumber(val) or textoANumero(val)
             if num and num > 0 then
@@ -622,7 +830,7 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre)
         revisarAtributos(modeloPadre)
         for _, desc in ipairs(modeloPadre:GetDescendants()) do
             if desc:IsA("TextLabel") and desc.Text ~= "" then
-                procesarTexto(desc.Text)
+                procesarTexto(desc.Text, desc.Name)
             elseif desc:IsA("ValueBase") then
                 local n = string.lower(desc.Name)
                 local num = tonumber(desc.Value) or textoANumero(desc.Value)
@@ -663,7 +871,7 @@ local function prepararKeywordsLower(keywords)
 end
 
 local function buscarKeyword(texto, keywordsLower)
-    local lower = string.lower(tostring(texto))
+    local lower = string.lower(limpiarRichText(texto))
     for _, kw in ipairs(keywordsLower) do
         if string.find(lower, kw, 1, true) then
             return kw
@@ -689,7 +897,7 @@ local function escanearMapaInstantaneo(orden)
     local keywordsLower = prepararKeywordsLower(orden.keywords)
     local minPrice = orden.minPrice or 0
 
-    local function evaluar(obj)
+    local function evaluar(obj, adorneeOverride)
         if not obj or obj:IsA("Terrain") or obj:IsA("Camera") then return end
 
         local petMatch = nil
@@ -699,7 +907,7 @@ local function escanearMapaInstantaneo(orden)
             if obj.Text ~= "" then
                 petMatch = buscarKeyword(obj.Text, keywordsLower)
                 if petMatch then
-                    nombreVisible = obj.Text:gsub("\n", " "):match("^%s*(.-)%s*$")
+                    nombreVisible = limpiarRichText(obj.Text)
                 end
             end
         elseif obj:IsA("Model") or obj:IsA("BasePart") then
@@ -707,12 +915,15 @@ local function escanearMapaInstantaneo(orden)
             if petMatch then
                 nombreVisible = obj.Name
             else
-                for _, val in pairs(obj:GetAttributes()) do
-                    if type(val) == "string" then
-                        petMatch = buscarKeyword(val, keywordsLower)
-                        if petMatch then
-                            nombreVisible = val
-                            break
+                local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
+                if okAttr and type(attrs) == "table" then
+                    for _, val in pairs(attrs) do
+                        if type(val) == "string" then
+                            petMatch = buscarKeyword(val, keywordsLower)
+                            if petMatch then
+                                nombreVisible = limpiarRichText(val)
+                                break
+                            end
                         end
                     end
                 end
@@ -720,21 +931,24 @@ local function escanearMapaInstantaneo(orden)
         elseif obj:IsA("StringValue") then
             petMatch = buscarKeyword(obj.Value, keywordsLower)
             if petMatch then
-                nombreVisible = obj.Value
+                nombreVisible = limpiarRichText(obj.Value)
             end
         end
 
-        if not petMatch or esDeJugador(obj) then return end
+        if not petMatch then return end
+
+        local referenciaMundo = adorneeOverride or obj
+        if esDeJugador(referenciaMundo) then return end
 
         local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-        local modeloPadre = obj:FindFirstAncestorOfClass("Model")
+        local modeloPadre = referenciaMundo:FindFirstAncestorOfClass("Model")
         if modeloPadre == workspace then modeloPadre = nil end
 
-        local contenedor = modeloPadre or guiPadre or obj
+        local contenedor = modeloPadre or guiPadre or referenciaMundo
         local clave = obtenerIdUnico(contenedor) .. "_" .. petMatch
         if yaRegistrados[clave] then return end
 
-        local precioTxt, precioNum, multTxt = extraerDatosHuevo(obj, guiPadre, modeloPadre)
+        local precioTxt, precioNum, multTxt = extraerDatosHuevo(referenciaMundo, guiPadre, modeloPadre)
         if minPrice > 0 and precioNum > 0 and precioNum < minPrice then
             return
         end
@@ -750,41 +964,75 @@ local function escanearMapaInstantaneo(orden)
     end
 
     for _, obj in ipairs(workspace:GetDescendants()) do
-        pcall(evaluar, obj)
+        pcall(evaluar, obj, nil)
+    end
+
+    local plr = Players.LocalPlayer
+    local pg = plr and plr:FindFirstChild("PlayerGui")
+    local miniHud = pg and pg:FindFirstChild("SAE_MiniHUD")
+    if pg then
+        for _, gui in ipairs(pg:GetDescendants()) do
+            if (not miniHud or not gui:IsDescendantOf(miniHud))
+                and (gui:IsA("BillboardGui") or gui:IsA("SurfaceGui"))
+                and gui.Adornee then
+                for _, desc in ipairs(gui:GetDescendants()) do
+                    pcall(evaluar, desc, gui.Adornee)
+                end
+            end
+        end
     end
 
     if #encontrados == 0 then
-        local conexion = workspace.DescendantAdded:Connect(function(obj)
-            pcall(evaluar, obj)
+        local connWs = workspace.DescendantAdded:Connect(function(obj)
+            pcall(evaluar, obj, nil)
         end)
+        local connPg = nil
+        if pg then
+            connPg = pg.DescendantAdded:Connect(function(obj)
+                if miniHud and obj:IsDescendantOf(miniHud) then return end
+                local gui = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
+                if gui and gui.Adornee then
+                    pcall(evaluar, obj, gui.Adornee)
+                end
+            end)
+        end
         local inicio = os.clock()
-        while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #encontrados == 0 do
+        while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #encontrados == 0 and ejecucionActiva do
             task.wait(0.05)
         end
-        conexion:Disconnect()
+        pcall(function() connWs:Disconnect() end)
+        if connPg then pcall(function() connPg:Disconnect() end) end
     end
 
     return encontrados
 end
 
 -- ============================================================================
--- 6. SERVER HOPPER CON PRE-CARGA DE CACHÉ Y CONTROL DE FLOOD
+-- 6. SERVER HOPPER CON EXPIRACIÓN TEMPORAL (TTL) Y PRIORIDAD DE SLOTS
 -- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
-visitados[game.JobId] = true
+local ahoraInit = os.time()
+for id, ts in pairs(visitados) do
+    if type(ts) ~= "number" or (ahoraInit - ts) > CONFIG.ExpiracionServidorSeg then
+        visitados[id] = nil
+    end
+end
+visitados[game.JobId] = ahoraInit
 guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
-local function limpiarHistorial()
-    local total = 0
-    for _ in pairs(visitados) do total += 1 end
-    if total > CONFIG.MaxHistorial then
-        visitados = { [game.JobId] = true }
-        guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
+local function limpiarHistorialExpirado()
+    local ahora = os.time()
+    for id, ts in pairs(visitados) do
+        if type(ts) ~= "number" or (ahora - ts) > CONFIG.ExpiracionServidorSeg then
+            visitados[id] = nil
+        end
     end
+    visitados[game.JobId] = ahora
 end
 
 local function rellenarCacheServidores()
-    local nuevos = {}
+    local holgados = {}
+    local casiLlenos = {}
     local cursor = nil
 
     for _ = 1, CONFIG.MaxPaginasAPI do
@@ -809,12 +1057,16 @@ local function rellenarCacheServidores()
                     and srv.id ~= game.JobId
                     and not visitados[srv.id]
                     and jugando >= 1
-                    and jugando <= (maximo - 2) then
-                    table.insert(nuevos, srv.id)
+                    and jugando < maximo then
+                    if (maximo - jugando) >= 2 then
+                        table.insert(holgados, srv.id)
+                    else
+                        table.insert(casiLlenos, srv.id)
+                    end
                 end
             end
 
-            if #nuevos >= 25 or not datos.nextPageCursor then
+            if (#holgados + #casiLlenos) >= 25 or not datos.nextPageCursor then
                 break
             end
             cursor = datos.nextPageCursor
@@ -823,6 +1075,7 @@ local function rellenarCacheServidores()
         end
     end
 
+    local nuevos = #holgados > 0 and holgados or casiLlenos
     if #nuevos > 0 then
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = os.time(), lista = nuevos })
     end
@@ -866,23 +1119,28 @@ local function obtenerSiguienteServidorInstantaneo()
 end
 
 local function serverHopInstantaneo(textoObjetivo)
-    if saltando then return end
+    if saltando or not ejecucionActiva or estadoActual.action ~= "start" then return end
     saltando = true
 
     local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-    limpiarHistorial()
+    limpiarHistorialExpirado()
     local elegido = obtenerSiguienteServidorInstantaneo()
 
     if not elegido then
-        visitados = { [game.JobId] = true }
+        visitados = { [game.JobId] = os.time() }
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
         elegido = obtenerSiguienteServidorInstantaneo()
+    end
+
+    if estadoActual.action ~= "start" or not ejecucionActiva then
+        saltando = false
+        return
     end
 
     asegurarAutoEjecucion()
 
     if elegido then
-        visitados[elegido] = true
+        visitados[elegido] = os.time()
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
         actualizarHUD(
@@ -908,7 +1166,7 @@ local function serverHopInstantaneo(textoObjetivo)
     end
 
     task.delay(5.0, function()
-        if saltando then
+        if saltando and ejecucionActiva then
             saltando = false
             if estadoActual.action == "start" then
                 serverHopInstantaneo(textoObjetivo)
@@ -917,23 +1175,25 @@ local function serverHopInstantaneo(textoObjetivo)
     end)
 end
 
-TeleportService.TeleportInitFailed:Connect(function(jugador, teleportResult)
-    if jugador == Players.LocalPlayer then
+registrarConexion(TeleportService.TeleportInitFailed:Connect(function(jugador, teleportResult)
+    if jugador == Players.LocalPlayer and ejecucionActiva then
         saltando = false
         local espera = (teleportResult == Enum.TeleportResult.Flooded) and 2.5 or 0.35
         task.wait(espera)
-        if estadoActual.action == "start" then
+        if estadoActual.action == "start" and ejecucionActiva then
             serverHopInstantaneo(estadoActual.zona .. " - " .. estadoActual.pet)
         end
     end
-end)
+end))
 
 -- ============================================================================
--- 7. BUCLE PRINCIPAL
+-- 7. BUCLE PRINCIPAL (ENVÍO CON 3 REINTENTOS ANTES DE TELEPORT)
 -- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
+
+procesarComandosControl()
 
 while ejecucionActiva do
     local nombrePet = estadoActual.pet == "ALL" and ("Todas (" .. #estadoActual.keywords .. ")") or estadoActual.pet
@@ -975,10 +1235,10 @@ while ejecucionActiva do
                     hora = os.date("%H:%M:%S"),
                     escaneados = stats.escaneados,
                     hallazgos = resultados
-                })
+                }, 3)
             end
 
-            if estadoActual.action == "start" then
+            if estadoActual.action == "start" and ejecucionActiva then
                 serverHopInstantaneo(etiquetaObjetivo)
             end
         end
