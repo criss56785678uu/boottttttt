@@ -1,7 +1,8 @@
-local codigo = [===[
 -- ============================================================================
--- SAE ULTRA-FAST BOT SCANNER & HOPPER (SIN 3D | PANTALLA BLANCA | SYNC LIVE)
+-- SAE BOT SCANNER & SERVER HOPPER (COMPATIBLE CON GETHUI Y TODOS LOS EJECUTORES)
 -- ============================================================================
+
+print("[SAE] Iniciando script...")
 
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -10,22 +11,22 @@ local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
 
-local LocalPlayer = Players.LocalPlayer
+local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
 local PlaceId = game.PlaceId
 
 local CONFIG = {
-    Canal = "sae-huevos-privado-94821", -- Debe coincidir exactamente con index.html
-    TiempoEscaneo = 1.2,                -- Escaneo ultrarrápido con detección instantánea
-    IntervaloSyncSegundos = 0.8,        -- Velocidad de lectura de órdenes desde la web
-    MaxHistorial = 150,                 -- Servidores recordados antes de limpiar
-    MaxPaginasAPI = 4,                  -- Páginas máximas al renovar lista de servidores
-    CacheServidoresSegundos = 90        -- Duración de la caché local de servidores
+    Canal = "sae-huevos-privado-94821", -- Debe ser igual al de index.html
+    UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/refs/heads/main/scanner.lua",
+    TiempoEscaneo = 1.4,
+    IntervaloSync = 0.8,
+    MaxHistorial = 150,
+    MaxPaginasAPI = 4,
+    CacheServidoresSeg = 90
 }
 
 local URL_DATOS = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_SCRIPT = "sae_bot_ultra.lua"
 local ARCHIVO_HISTORIAL = "sae_visitados.json"
 local ARCHIVO_SERVIDORES = "sae_servers_cache.json"
 local ARCHIVO_ESTADO = "sae_estado_local.json"
@@ -33,25 +34,36 @@ local ARCHIVO_STATS = "sae_stats.json"
 
 local saltando = false
 local conectadoConWeb = false
-local ultimaSyncOk = 0
 
 -- ============================================================================
--- 1. OPTIMIZACIÓN EXTREMA DE RENDIMIENTO Y PANTALLA BLANCA
+-- 1. QUITAR RENDERIZADO 3D Y CREAR PANTALLA BLANCA (GETHUI / COREGUI / PLAYERGUI)
 -- ============================================================================
-pcall(function()
-    RunService:Set3dRenderingEnabled(false)
-end)
+local function desactivar3D()
+    pcall(function()
+        RunService:Set3dRenderingEnabled(false)
+    end)
+    if type(set3drendering) == "function" then
+        pcall(set3drendering, false)
+    end
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 0
+    end)
+end
 
-pcall(function()
-    settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-    Lighting.GlobalShadows = false
-    Lighting.FogEnd = 0
-end)
+desactivar3D()
 
 local uiLabels = {}
-do
+local function crearPantallaBlanca()
+    local viejo = (type(gethui) == "function" and gethui():FindFirstChild("SAE_PantallaBlanca"))
+        or CoreGui:FindFirstChild("SAE_PantallaBlanca")
+    if viejo then
+        pcall(function() viejo:Destroy() end)
+    end
+
     local gui = Instance.new("ScreenGui")
-    gui.Name = "SAE_UltraWhiteHUD"
+    gui.Name = "SAE_PantallaBlanca"
     gui.IgnoreGuiInset = true
     gui.ResetOnSpawn = false
     gui.DisplayOrder = 2147483647
@@ -61,12 +73,14 @@ do
     fondo.Position = UDim2.fromScale(0, 0)
     fondo.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
     fondo.BorderSizePixel = 0
+    fondo.ZIndex = 999990
     fondo.Parent = gui
 
     local contenedor = Instance.new("Frame")
-    contenedor.Size = UDim2.new(1, -60, 0, 170)
-    contenedor.Position = UDim2.new(0, 30, 0.5, -85)
+    contenedor.Size = UDim2.new(1, -60, 0, 180)
+    contenedor.Position = UDim2.new(0, 30, 0.5, -90)
     contenedor.BackgroundTransparency = 1
+    contenedor.ZIndex = 999995
     contenedor.Parent = fondo
 
     local layout = Instance.new("UIListLayout")
@@ -77,29 +91,39 @@ do
 
     local function crearLinea(tamano, color, textoInicial)
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, 0, 0, tamano + 8)
+        lbl.Size = UDim2.new(1, 0, 0, tamano + 10)
         lbl.BackgroundTransparency = 1
         lbl.TextColor3 = color
         lbl.Font = Enum.Font.Code
         lbl.TextSize = tamano
         lbl.TextWrapped = true
+        lbl.ZIndex = 999999
         lbl.Text = textoInicial
         lbl.Parent = contenedor
         return lbl
     end
 
-    uiLabels.titulo = crearLinea(18, Color3.fromRGB(20, 20, 20), "SAE ULTRA BOT | CONECTANDO CON INDEX.HTML...")
-    uiLabels.estado = crearLinea(15, Color3.fromRGB(16, 140, 95), "Estado: Inicializando conexión rápida...")
-    uiLabels.objetivo = crearLinea(14, Color3.fromRGB(70, 70, 85), "Objetivo: Cargando filtros...")
+    uiLabels.titulo = crearLinea(18, Color3.fromRGB(15, 15, 15), "SAE BOT ACTIVO | CONECTANDO CON INDEX.HTML...")
+    uiLabels.estado = crearLinea(15, Color3.fromRGB(16, 140, 95), "Estado: Esperando orden INICIAR desde la pagina web...")
+    uiLabels.objetivo = crearLinea(14, Color3.fromRGB(70, 70, 85), "Objetivo: Mundo 1 > Angels & Demons > Todas")
     uiLabels.metricas = crearLinea(13, Color3.fromRGB(120, 120, 130), "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: 0")
 
-    local okCore = pcall(function()
-        gui.Parent = CoreGui
-    end)
-    if not okCore and LocalPlayer then
-        gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    local montado = false
+    if type(gethui) == "function" then
+        montado = pcall(function() gui.Parent = gethui() end)
+    end
+    if not montado then
+        montado = pcall(function() gui.Parent = CoreGui end)
+    end
+    if not montado and LocalPlayer then
+        local pg = LocalPlayer:WaitForChild("PlayerGui", 10)
+        if pg then
+            gui.Parent = pg
+        end
     end
 end
+
+crearPantallaBlanca()
 
 local function actualizarHUD(estado, objetivo, metricas)
     if estado and uiLabels.estado then uiLabels.estado.Text = estado end
@@ -108,14 +132,10 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 2. UTILIDADES DE ARCHIVOS LOCALES Y RED DE BAJA LATENCIA
+-- 2. ARCHIVOS LOCALES Y RED COMPATIBLE CON TODOS LOS EJECUTORES
 -- ============================================================================
-if writefile and _G.__SAE_CODIGO then
-    pcall(writefile, ARCHIVO_SCRIPT, _G.__SAE_CODIGO)
-end
-
 local function leerJsonLocal(archivo, defecto)
-    if readfile and isfile and isfile(archivo) then
+    if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
         local ok, contenido = pcall(readfile, archivo)
         if ok and contenido and contenido ~= "" then
             local okJson, tabla = pcall(function()
@@ -130,7 +150,7 @@ local function leerJsonLocal(archivo, defecto)
 end
 
 local function guardarJsonLocal(archivo, tabla)
-    if writefile then
+    if type(writefile) == "function" then
         pcall(function()
             writefile(archivo, HttpService:JSONEncode(tabla))
         end)
@@ -140,35 +160,37 @@ end
 local stats = leerJsonLocal(ARCHIVO_STATS, {
     botId = "bot-" .. tostring(math.random(1000, 9999)),
     escaneados = 0,
-    encontrados = 0,
-    inicioTs = os.time()
+    encontrados = 0
 })
 if not stats.botId then
     stats.botId = "bot-" .. tostring(math.random(1000, 9999))
 end
 
 local estadoGuardado = leerJsonLocal(ARCHIVO_ESTADO, {
-    action = "start",
+    action = "stop",
     mundo = "Mundo 1",
     zona = "Angels & Demons",
     pet = "ALL",
     keywords = { "pegasus", "skeleton horse", "archangel", "world burner" },
-    minPrice = 0,
-    forceRefreshServers = false
+    minPrice = 0
 })
 
-local fnRequest = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+local fnRequest = request
+    or http_request
+    or (type(http) == "table" and http.request)
+    or (type(syn) == "table" and syn.request)
+    or (type(fluxus) == "table" and fluxus.request)
 
 local function hacerPeticion(opciones)
-    if fnRequest then
+    if type(fnRequest) == "function" then
         return pcall(fnRequest, opciones)
     end
-    return false, "Sin funcion HTTP"
+    return false, "Sin funcion HTTP en el ejecutor"
 end
 
 local function urlSinCache(url)
     local sep = string.find(url, "?", 1, true) and "&" or "?"
-    return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.floor(os.clock() * 1000)) .. tostring(math.random(10, 99))
+    return url .. sep .. "_t=" .. tostring(os.time()) .. tostring(math.random(1000, 9999))
 end
 
 local function obtenerTextoHttp(url, evitarCache)
@@ -179,8 +201,7 @@ local function obtenerTextoHttp(url, evitarCache)
         Method = "GET",
         Headers = {
             ["Cache-Control"] = "no-cache, no-store",
-            ["Pragma"] = "no-cache",
-            ["Connection"] = "keep-alive"
+            ["Pragma"] = "no-cache"
         }
     })
     if okReq and type(resReq) == "table" and resReq.StatusCode == 200 and resReq.Body then
@@ -203,10 +224,7 @@ local function enviarJsonAsync(url, datosTabla, callback)
         local ok, res = hacerPeticion({
             Url = url,
             Method = "POST",
-            Headers = {
-                ["Content-Type"] = "text/plain; charset=utf-8",
-                ["Connection"] = "keep-alive"
-            },
+            Headers = { ["Content-Type"] = "text/plain; charset=utf-8" },
             Body = payload
         })
 
@@ -224,7 +242,7 @@ local function enviarJsonAsync(url, datosTabla, callback)
 end
 
 -- ============================================================================
--- 3. SINCRONIZACIÓN RÁPIDA CON INDEX.HTML
+-- 3. SINCRONIZACIÓN CON INDEX.HTML
 -- ============================================================================
 local function notificarPresenciaWeb(evento)
     enviarJsonAsync(URL_DATOS, {
@@ -237,25 +255,22 @@ local function notificarPresenciaWeb(evento)
     }, function(exito)
         if exito then
             conectadoConWeb = true
-            ultimaSyncOk = os.clock()
             if uiLabels.titulo then
-                uiLabels.titulo.Text = "SAE ULTRA BOT [" .. stats.botId .. "] | CONECTADO EN VIVO -> INICIAR"
+                uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO CON INDEX.HTML"
             end
         end
     end)
 end
 
 local function sincronizarOrdenWeb()
-    -- Solo lee los últimos 2 minutos del canal de control (~200 bytes = respuesta inmediata)
-    local cuerpo = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=2m", true)
+    local cuerpo = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=3m", true)
     if not cuerpo or cuerpo == "" then
         return estadoGuardado
     end
 
     conectadoConWeb = true
-    ultimaSyncOk = os.clock()
     if uiLabels.titulo then
-        uiLabels.titulo.Text = "SAE ULTRA BOT [" .. stats.botId .. "] | CONECTADO EN VIVO -> INICIAR"
+        uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO CON INDEX.HTML"
     end
 
     local huboCambio = false
@@ -298,17 +313,11 @@ local function sincronizarOrdenWeb()
 end
 
 -- ============================================================================
--- 4. EXTRACCIÓN DE PRECIOS Y ESCANEO DE HUEVOS/PETS
+-- 4. EXTRACCIÓN DE PRECIOS Y ESCANEO DE HUEVOS
 -- ============================================================================
 local MULTIPLICADORES = {
-    k = 1e3,
-    m = 1e6,
-    b = 1e9,
-    t = 1e12,
-    qa = 1e15,
-    qi = 1e18,
-    sx = 1e21,
-    sp = 1e24
+    k = 1e3, m = 1e6, b = 1e9, t = 1e12,
+    qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24
 }
 
 local function textoANumero(texto)
@@ -498,7 +507,7 @@ local function inspeccionarInstancia(obj, keywords, minPrice)
     }
 end
 
-local function escanearMapaUltraRapido(orden)
+local function escanearMapaRapido(orden)
     local encontrados = {}
     local yaRegistrados = {}
 
@@ -532,7 +541,7 @@ local function escanearMapaUltraRapido(orden)
 end
 
 -- ============================================================================
--- 5. SERVER HOPPER CON CACHÉ LOCAL DE ALTA VELOCIDAD
+-- 5. SERVER HOPPER CON CACHÉ LOCAL Y RE-EJECUCIÓN AUTOMÁTICA
 -- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
 visitados[game.JobId] = true
@@ -554,7 +563,7 @@ local function obtenerSiguienteServidorRapido()
     local cache = leerJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
 
     local disponibles = {}
-    if (ahora - (cache.timestamp or 0)) < CONFIG.CacheServidoresSegundos and type(cache.lista) == "table" then
+    if (ahora - (cache.timestamp or 0)) < CONFIG.CacheServidoresSeg and type(cache.lista) == "table" then
         for _, id in ipairs(cache.lista) do
             if id ~= game.JobId and not visitados[id] then
                 table.insert(disponibles, id)
@@ -621,13 +630,13 @@ local function obtenerSiguienteServidorRapido()
 end
 
 local function prepararReejecucion()
-    local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
-    if not queueTeleport then return end
+    local queueTeleport = queue_on_teleport
+        or (type(syn) == "table" and syn.queue_on_teleport)
+        or (type(fluxus) == "table" and fluxus.queue_on_teleport)
 
-    if readfile and isfile and isfile(ARCHIVO_SCRIPT) then
-        pcall(queueTeleport, 'loadstring(readfile("' .. ARCHIVO_SCRIPT .. '"))()')
-    elseif _G.__SAE_CODIGO then
-        pcall(queueTeleport, 'loadstring([===[' .. _G.__SAE_CODIGO .. ']===])()')
+    if type(queueTeleport) == "function" then
+        local cmd = string.format('loadstring(game:HttpGet(%q))()', CONFIG.UrlScript)
+        pcall(queueTeleport, cmd)
     end
 end
 
@@ -662,7 +671,7 @@ local function serverHopUltraRapido(textoObjetivo)
 
         if not okTp then
             saltando = false
-            task.wait(0.35)
+            task.wait(0.4)
             serverHopUltraRapido(textoObjetivo)
             return
         end
@@ -677,7 +686,6 @@ local function serverHopUltraRapido(textoObjetivo)
         end)
     end
 
-    -- Watchdog de 5 segundos por si el servidor destino se llena durante la conexión
     task.delay(5, function()
         if saltando then
             saltando = false
@@ -697,13 +705,13 @@ TeleportService.TeleportInitFailed:Connect(function(jugador)
 end)
 
 -- ============================================================================
--- 6. BUCLE PRINCIPAL DE ALTA VELOCIDAD
+-- 6. BUCLE PRINCIPAL DE EJECUCIÓN
 -- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
--- Handshake inmediato al entrar al servidor
+desactivar3D()
 notificarPresenciaWeb("bot_connect")
 
 while true do
@@ -721,7 +729,7 @@ while true do
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. (stats.encontrados or 0)
         )
 
-        local resultados = escanearMapaUltraRapido(orden)
+        local resultados = escanearMapaRapido(orden)
 
         if #resultados > 0 then
             stats.encontrados = (stats.encontrados or 0) + #resultados
@@ -745,7 +753,6 @@ while true do
                 hallazgos = resultados
             })
         else
-            -- Reporte ligero de avance para actualizar contador en vivo en index.html
             notificarPresenciaWeb("bot_heartbeat")
         end
 
@@ -761,9 +768,5 @@ while true do
         )
     end
 
-    task.wait(CONFIG.IntervaloSyncSegundos)
+    task.wait(CONFIG.IntervaloSync)
 end
-]===]
-
-_G.__SAE_CODIGO = codigo
-loadstring(codigo)()
