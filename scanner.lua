@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER v7 (ANTI-429 SMART PING + RETRY GARANTIZADO)
+-- SAE ULTRA-FAST SCANNER v8 (PUENTE LOCAL EMULADOR 10.0.2.2 + CLOUD FALLBACK)
 -- ============================================================================
 
 local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
@@ -16,23 +16,29 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
 local CONFIG = {
-    Canal = "sae-huevos-privado-94821", -- Debe coincidir exactamente con index.html
+    Canal = "sae-huevos-privado-94821",
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
+    -- Direcciones locales del Puente Administrador Windows (10.0.2.2 = PC host desde emulador Android)
+    PuentesLocales = {
+        "http://10.0.2.2:8765",
+        "http://127.0.0.1:8765"
+    },
     TiempoEsperaSpawn = 0.7,
-    IntervaloSyncBg = 1.8,
-    IntervaloHeartbeatSeg = 11,
+    IntervaloSyncLocal = 0.8,
+    IntervaloSyncCloud = 2.0,
+    IntervaloHeartbeatSeg = 8,
     ExpiracionServidorSeg = 600,
     MaxPaginasAPI = 4,
     CacheServidoresSeg = 120
 }
 
-local URL_DATOS = "https://ntfy.sh/" .. CONFIG.Canal
-local URL_CONTROL = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
+local URL_DATOS_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal
+local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados_v7.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache_v7.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v7.json"
-local ARCHIVO_STATS = "sae_stats_v7.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v8.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v8.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v8.json"
+local ARCHIVO_STATS = "sae_stats_v8.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
@@ -41,7 +47,8 @@ local render3DActivo = false
 local idsOrdenesVistas = {}
 local listaOrdenesVistas = {}
 local metodoHttpDetectado = "Ninguno"
-local ultimoErrorHttp = ""
+local bridgeLocalUrl = nil
+local ultimoCmdSeqBridge = 0
 local conexionesActivas = {}
 
 math.randomseed(os.time() + math.floor(os.clock() * 10000))
@@ -62,7 +69,7 @@ envGlobal.SAE_DETENER_INSTANCIA = function()
 end
 
 -- ============================================================================
--- 1. CONTROL 3D (AHORRA CPU/GPU SIN OCULTAR BOTONES DEL JUEGO)
+-- 1. CONTROL 3D
 -- ============================================================================
 local function aplicarEstado3D(activo)
     render3DActivo = activo
@@ -102,8 +109,8 @@ local function crearMiniHUD()
 
         local panel = Instance.new("Frame")
         panel.Name = "Panel"
-        panel.Size = UDim2.new(0, 360, 0, 84)
-        panel.Position = UDim2.new(0.5, -180, 0, 4)
+        panel.Size = UDim2.new(0, 365, 0, 84)
+        panel.Position = UDim2.new(0.5, -182, 0, 4)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
         panel.BackgroundTransparency = 0.06
         panel.BorderSizePixel = 0
@@ -137,7 +144,7 @@ local function crearMiniHUD()
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT v7 | CONECTANDO..."
+        titulo.Text = "SAE BOT v8 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
@@ -206,7 +213,7 @@ local function crearMiniHUD()
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 360, 0, 22) or UDim2.new(0, 360, 0, 84)
+            panel.Size = minimizado and UDim2.new(0, 365, 0, 22) or UDim2.new(0, 365, 0, 84)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
@@ -244,7 +251,7 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 3. PERSISTENCIA EN TELEPORT (DISCO + MEMORIA DE ARRANQUE)
+-- 3. PERSISTENCIA EN TELEPORT
 -- ============================================================================
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
@@ -285,14 +292,13 @@ local sufijoCuenta = localPlrInit and tostring(math.abs(localPlrInit.UserId) % 1
 local stats = leerJsonLocal(ARCHIVO_STATS, {
     botId = (bootPrevio and bootPrevio.botId) or ("bot-" .. sufijoCuenta .. "-" .. tostring(math.random(10, 99))),
     escaneados = (bootPrevio and tonumber(bootPrevio.escaneados)) or 0,
-    encontrados = (bootPrevio and tonumber(bootPrevio.encontrados)) or 0,
-    ultimoPingGlobal = (bootPrevio and tonumber(bootPrevio.ultimoPingGlobal)) or 0
+    encontrados = (bootPrevio and tonumber(bootPrevio.encontrados)) or 0
 })
 if bootPrevio then
     if bootPrevio.botId then stats.botId = bootPrevio.botId end
     stats.escaneados = math.max(stats.escaneados or 0, tonumber(bootPrevio.escaneados) or 0)
     stats.encontrados = math.max(stats.encontrados or 0, tonumber(bootPrevio.encontrados) or 0)
-    stats.ultimoPingGlobal = math.max(stats.ultimoPingGlobal or 0, tonumber(bootPrevio.ultimoPingGlobal) or 0)
+    if bootPrevio.bridgeLocalUrl then bridgeLocalUrl = bootPrevio.bridgeLocalUrl end
 end
 
 local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
@@ -307,11 +313,6 @@ local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
 })
 estadoActual.action = estadoActual.action or "start"
 estadoActual.ultimoTsControl = tonumber(estadoActual.ultimoTsControl) or 0
-
-local ahoraEpoch = os.time()
-if estadoActual.ultimoTsControl > (ahoraEpoch + 120) or (ahoraEpoch - estadoActual.ultimoTsControl) > 43200 then
-    estadoActual.ultimoTsControl = 0
-end
 
 if type(estadoActual.idsVistos) == "table" then
     for _, id in ipairs(estadoActual.idsVistos) do
@@ -337,7 +338,7 @@ local function asegurarAutoEjecucion()
         botId = stats.botId,
         escaneados = stats.escaneados or 0,
         encontrados = stats.encontrados or 0,
-        ultimoPingGlobal = stats.ultimoPingGlobal or 0,
+        bridgeLocalUrl = bridgeLocalUrl,
         action = estadoActual.action or "start",
         mundo = estadoActual.mundo,
         zona = estadoActual.zona,
@@ -373,7 +374,7 @@ end
 asegurarAutoEjecucion()
 
 -- ============================================================================
--- 4. CAPA DE RED BLINDADA + SMART PING + ACK DE ÓRDENES
+-- 4. CAPA DE RED HÍBRIDA (PUENTE LOCAL EMULADOR 10.0.2.2 + CLOUD FALLBACK)
 -- ============================================================================
 local listaFuncionesRequest = {}
 if type(request) == "function" then table.insert(listaFuncionesRequest, request) end
@@ -425,12 +426,7 @@ local function obtenerTextoHttp(url, evitarCache)
         local body = resReq.Body or resReq.body
         if exito and type(body) == "string" then
             metodoHttpDetectado = "request()"
-            ultimoErrorHttp = ""
             return body, code
-        end
-        if code > 0 then
-            ultimoErrorHttp = "HTTP " .. tostring(code)
-            return nil, code
         end
     end
 
@@ -439,11 +435,9 @@ local function obtenerTextoHttp(url, evitarCache)
     end)
     if okGet and type(resGet) == "string" then
         metodoHttpDetectado = "HttpGet()"
-        ultimoErrorHttp = ""
         return resGet, 200
     end
 
-    ultimoErrorHttp = "GET_FAIL"
     return nil, 0
 end
 
@@ -457,58 +451,91 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
             Url = url,
             Method = "POST",
             Headers = {
-                ["Content-Type"] = "text/plain"
+                ["Content-Type"] = "application/json"
             },
             Body = payload
         })
         if okReq and type(resReq) == "table" then
-            local exito, code = esRespuestaExitosa(resReq)
+            local exito = esRespuestaExitosa(resReq)
             if exito then
-                ultimoErrorHttp = ""
                 return true, math.floor((os.clock() - inicio) * 1000)
             end
-            ultimoErrorHttp = "POST_" .. tostring(code)
-            if code == 429 then
-                task.wait(1.5)
-            end
-        else
-            ultimoErrorHttp = "POST_ERR"
         end
         if intento < intentos then
-            task.wait(0.25 * intento)
+            task.wait(0.2 * intento)
         end
     end
 
     return false, 0
 end
 
-local function enviarJsonAsync(url, datosTabla, callback)
-    task.spawn(function()
-        local exito, ms = enviarJsonSync(url, datosTabla, 2)
-        if callback then
-            callback(exito, ms)
-        end
-    end)
-end
-
-local function marcarEstadoRed(conectado, latenciaMs, detalleError)
+local function marcarEstadoRed(conectado, latenciaMs, detalle)
     if not uiLabels.titulo then return end
     if conectado then
         local sufijo = latenciaMs and (" (" .. tostring(latenciaMs) .. "ms)") or ""
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | ONLINE" .. sufijo
+        local via = bridgeLocalUrl and "BRIDGE LOCAL" or "CLOUD"
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. via .. sufijo
         uiLabels.titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
     else
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. (detalleError or "REINTENTANDO...")
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. (detalle or "BUSCANDO PUENTE...")
         uiLabels.titulo.TextColor3 = Color3.fromRGB(252, 211, 77)
     end
 end
 
+local function descubrirPuenteLocal()
+    if bridgeLocalUrl then
+        local body = obtenerTextoHttp(bridgeLocalUrl .. "/health", true)
+        if body and string.find(body, '"ok":true', 1, true) then
+            return bridgeLocalUrl
+        end
+        bridgeLocalUrl = nil
+    end
+
+    for _, base in ipairs(CONFIG.PuentesLocales) do
+        local body = obtenerTextoHttp(base .. "/health", true)
+        if body and string.find(body, '"ok":true', 1, true) then
+            bridgeLocalUrl = base
+            asegurarAutoEjecucion()
+            return base
+        end
+    end
+
+    return nil
+end
+
 local ejecutarAutodiagnosticoInterno
 
-local function notificarPresenciaWeb(evento, extra)
-    stats.ultimoPingGlobal = os.time()
-    guardarJsonLocal(ARCHIVO_STATS, stats)
+local function enviarPaqueteHibrido(datosTabla, maxIntentos)
+    local intentos = maxIntentos or 2
+    if bridgeLocalUrl then
+        local okLocal, msLocal = enviarJsonSync(bridgeLocalUrl .. "/api/bot", datosTabla, intentos)
+        if okLocal then
+            marcarEstadoRed(true, msLocal)
+            return true, msLocal
+        end
+        bridgeLocalUrl = nil
+    end
 
+    local puente = descubrirPuenteLocal()
+    if puente then
+        local okLocal, msLocal = enviarJsonSync(puente .. "/api/bot", datosTabla, intentos)
+        if okLocal then
+            marcarEstadoRed(true, msLocal)
+            return true, msLocal
+        end
+    end
+
+    local okCloud, msCloud = enviarJsonSync(URL_DATOS_CLOUD, datosTabla, 1)
+    if okCloud then
+        marcarEstadoRed(true, msCloud)
+        return true, msCloud
+    end
+
+    marcarEstadoRed(false, nil, "ABRE ABRIR_INDEX_ADMIN.bat")
+    return false, 0
+end
+
+local function notificarPresenciaWeb(evento, extra)
     local datos = {
         type = evento or "bot_connect",
         botId = stats.botId,
@@ -516,7 +543,7 @@ local function notificarPresenciaWeb(evento, extra)
         placeId = tostring(PlaceId),
         escaneados = stats.escaneados or 0,
         encontrados = stats.encontrados or 0,
-        httpMethod = metodoHttpDetectado,
+        canalBot = bridgeLocalUrl or "ntfy-cloud",
         actionActual = estadoActual.action,
         zonaActual = estadoActual.zona,
         petActual = estadoActual.pet,
@@ -527,13 +554,70 @@ local function notificarPresenciaWeb(evento, extra)
             datos[k] = v
         end
     end
-    enviarJsonAsync(URL_DATOS, datos, function(exito, ms)
-        if exito then
-            marcarEstadoRed(true, ms)
-        else
-            marcarEstadoRed(false, nil, "ERROR POST (" .. (ultimoErrorHttp ~= "" and ultimoErrorHttp or metodoHttpDetectado) .. ")")
-        end
+    task.spawn(function()
+        enviarPaqueteHibrido(datos, 2)
     end)
+end
+
+local function aplicarComandoTabla(cmd, latencia)
+    if type(cmd) ~= "table" or not cmd.action then return end
+    local acc = string.lower(tostring(cmd.action))
+
+    if acc == "ping" then
+        local diagRes = type(ejecutarAutodiagnosticoInterno) == "function"
+            and ejecutarAutodiagnosticoInterno()
+            or "OK"
+        notificarPresenciaWeb("pong", {
+            pingId = tostring(cmd.pingId or ""),
+            pingMs = latencia,
+            selfTest = diagRes
+        })
+    elseif acc == "test_finding" then
+        task.spawn(function()
+            enviarPaqueteHibrido({
+                type = "hallazgo",
+                isTest = true,
+                testId = tostring(cmd.testId or ""),
+                botId = stats.botId,
+                jobId = tostring(game.JobId),
+                placeId = tostring(PlaceId),
+                timestamp = os.time(),
+                joinUrl = "roblox://placeId=" .. tostring(PlaceId) .. "&gameInstanceId=" .. tostring(game.JobId),
+                luaTeleport = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%s, %q, game.Players.LocalPlayer)', tostring(PlaceId), tostring(game.JobId)),
+                mundo = estadoActual.mundo,
+                zona = estadoActual.zona,
+                hora = os.date("%H:%M:%S"),
+                escaneados = stats.escaneados,
+                hallazgos = {
+                    {
+                        pet = "TEST_E2E_BOT",
+                        precio = "$99.99B/s",
+                        multiplicador = "X9.99",
+                        detalle = estadoActual.zona
+                    }
+                }
+            }, 2)
+        end)
+    elseif acc == "start" or acc == "stop" then
+        estadoActual.action = acc
+        if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
+        if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
+        if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
+        if tonumber(cmd.minPrice) ~= nil then estadoActual.minPrice = tonumber(cmd.minPrice) end
+        if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
+            estadoActual.keywords = cmd.keywords
+        end
+        if cmd.refreshServers then
+            guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
+        end
+        guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+        asegurarAutoEjecucion()
+        notificarPresenciaWeb("cmd_ack", {
+            ackAction = acc,
+            ackTs = tonumber(cmd.ts) or 0,
+            ackMs = latencia
+        })
+    end
 end
 
 local syncEnCurso = false
@@ -542,145 +626,102 @@ local function procesarComandosControl()
     if syncEnCurso or not ejecucionActiva then return end
     syncEnCurso = true
 
-    local okSync = pcall(function()
-        local sinceParam = (estadoActual.ultimoTsControl and estadoActual.ultimoTsControl > 0)
-            and tostring(math.max(1, estadoActual.ultimoTsControl - 1))
-            or "60s"
-
-        local t0 = os.clock()
-        local cuerpo, status = obtenerTextoHttp(URL_CONTROL .. "/json?poll=1&since=" .. sinceParam, true)
-        if cuerpo == nil then
-            marcarEstadoRed(false, nil, status == 429 and "LÍMITE 429 (ESPERA)" or "SIN CONEXIÓN HTTP")
-            if status == 429 then
-                task.wait(4)
-            end
-            return
-        end
-
-        local latencia = math.floor((os.clock() - t0) * 1000)
-        marcarEstadoRed(true, latencia)
-
-        if cuerpo == "" then return end
-
-        local huboCambio = false
-        for linea in string.gmatch(cuerpo, "[^\r\n]+") do
-            local ok, dato = pcall(function()
-                return HttpService:JSONDecode(linea)
-            end)
-            if ok and type(dato) == "table" and dato.event == "message" and dato.message then
-                local msgTime = tonumber(dato.time) or 0
-                if msgTime > (estadoActual.ultimoTsControl or 0) then
-                    estadoActual.ultimoTsControl = msgTime
-                    huboCambio = true
-                end
-
-                local msgId = tostring(dato.id or dato.message)
-                if not idsOrdenesVistas[msgId] then
-                    registrarOrdenVista(msgId)
-                    huboCambio = true
-
-                    local okMsg, cmd = pcall(function()
-                        return HttpService:JSONDecode(dato.message)
-                    end)
-                    if okMsg and type(cmd) == "table" and cmd.action then
-                        local acc = string.lower(tostring(cmd.action))
-
-                        if acc == "ping" then
-                            local diagRes = type(ejecutarAutodiagnosticoInterno) == "function"
-                                and ejecutarAutodiagnosticoInterno()
-                                or "OK"
-                            notificarPresenciaWeb("pong", {
-                                pingId = tostring(cmd.pingId or ""),
-                                pingMs = latencia,
-                                selfTest = diagRes
-                            })
-                        elseif acc == "test_finding" then
-                            enviarJsonAsync(URL_DATOS, {
-                                type = "hallazgo",
-                                isTest = true,
-                                testId = tostring(cmd.testId or ""),
-                                botId = stats.botId,
-                                jobId = tostring(game.JobId),
-                                placeId = tostring(PlaceId),
-                                timestamp = os.time(),
-                                joinUrl = "roblox://placeId=" .. tostring(PlaceId) .. "&gameInstanceId=" .. tostring(game.JobId),
-                                luaTeleport = string.format('game:GetService("TeleportService"):TeleportToPlaceInstance(%s, %q, game.Players.LocalPlayer)', tostring(PlaceId), tostring(game.JobId)),
-                                mundo = estadoActual.mundo,
-                                zona = estadoActual.zona,
-                                hora = os.date("%H:%M:%S"),
-                                escaneados = stats.escaneados,
-                                hallazgos = {
-                                    {
-                                        pet = "TEST_E2E_BOT",
-                                        precio = "$99.99B/s",
-                                        multiplicador = "X9.99",
-                                        detalle = estadoActual.zona
-                                    }
-                                }
-                            })
-                        elseif acc == "start" or acc == "stop" then
-                            estadoActual.action = acc
-                            if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
-                            if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
-                            if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
-                            if tonumber(cmd.minPrice) ~= nil then estadoActual.minPrice = tonumber(cmd.minPrice) end
-                            if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
-                                estadoActual.keywords = cmd.keywords
-                            end
-                            if cmd.refreshServers then
-                                guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
-                            end
-                            asegurarAutoEjecucion()
-                            notificarPresenciaWeb("cmd_ack", {
-                                ackAction = acc,
-                                ackTs = tonumber(cmd.ts) or 0,
-                                ackMs = latencia
-                            })
-                        end
-                    else
-                        local simple = string.lower(tostring(dato.message)):gsub("%s+", "")
-                        if simple == "start" or simple == "stop" then
-                            estadoActual.action = simple
-                            notificarPresenciaWeb("cmd_ack", { ackAction = simple })
+    pcall(function()
+        local puente = descubrirPuenteLocal()
+        if puente then
+            local t0 = os.clock()
+            local cuerpo = obtenerTextoHttp(puente .. "/api/bot?sinceSeq=" .. tostring(ultimoCmdSeqBridge), true)
+            local latencia = math.floor((os.clock() - t0) * 1000)
+            if cuerpo then
+                marcarEstadoRed(true, latencia)
+                local okJ, resp = pcall(function() return HttpService:JSONDecode(cuerpo) end)
+                if okJ and type(resp) == "table" and resp.ok then
+                    local seq = tonumber(resp.cmdSeq) or 0
+                    if seq > ultimoCmdSeqBridge and type(resp.cmd) == "table" then
+                        ultimoCmdSeqBridge = seq
+                        aplicarComandoTabla(resp.cmd, latencia)
+                    end
+                    if type(resp.probes) == "table" then
+                        for _, probe in ipairs(resp.probes) do
+                            aplicarComandoTabla(probe, latencia)
                         end
                     end
                 end
             end
+            return
         end
 
-        if huboCambio then
-            guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+        -- Respaldo cloud si no hay puente local
+        local t0 = os.clock()
+        local cuerpo = obtenerTextoHttp(URL_CONTROL_CLOUD .. "/json?poll=1&since=45s", true)
+        if not cuerpo then
+            marcarEstadoRed(false, nil, "ABRE ABRIR_INDEX_ADMIN.bat")
+            return
+        end
+        local latencia = math.floor((os.clock() - t0) * 1000)
+        marcarEstadoRed(true, latencia)
+
+        for linea in string.gmatch(cuerpo, "[^\r\n]+") do
+            local ok, dato = pcall(function() return HttpService:JSONDecode(linea) end)
+            if ok and type(dato) == "table" and dato.event == "message" and dato.message then
+                local msgId = tostring(dato.id or dato.message)
+                if not idsOrdenesVistas[msgId] then
+                    registrarOrdenVista(msgId)
+                    guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+                    local okMsg, cmd = pcall(function() return HttpService:JSONDecode(dato.message) end)
+                    if okMsg and type(cmd) == "table" then
+                        aplicarComandoTabla(cmd, latencia)
+                    end
+                end
+            end
         end
     end)
 
     syncEnCurso = false
-    if not okSync then
-        marcarEstadoRed(false, nil, "RECUPERANDO SYNC...")
-    end
 end
 
 task.spawn(function()
-    -- Solo envía bot_connect si han pasado >=10s desde el último ping global (evita HTTP 429 en teleports rápidos)
-    if (os.time() - (stats.ultimoPingGlobal or 0)) >= 10 then
-        notificarPresenciaWeb("bot_connect")
-    end
-
+    descubrirPuenteLocal()
+    notificarPresenciaWeb("bot_connect")
+    local ultimoPing = os.clock()
     while ejecucionActiva do
         procesarComandosControl()
-        if (os.time() - (stats.ultimoPingGlobal or 0)) >= CONFIG.IntervaloHeartbeatSeg then
+        if (os.clock() - ultimoPing) >= CONFIG.IntervaloHeartbeatSeg then
+            ultimoPing = os.clock()
             notificarPresenciaWeb("bot_heartbeat")
         end
-        task.wait(CONFIG.IntervaloSyncBg)
+        task.wait(bridgeLocalUrl and CONFIG.IntervaloSyncLocal or CONFIG.IntervaloSyncCloud)
     end
 end)
 
 -- ============================================================================
--- 5. EXTRACCIÓN DE TASA ($/s), PRECIO Y MULTIPLICADOR (RICHTEXT + ADORNEE)
+-- 5. EXTRACCIÓN DE TASA ($/s), PRECIO Y MULTIPLICADOR (SIN FALSOS POSITIVOS UI)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
     qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33
 }
+
+local CARPETAS_IGNORADAS = {
+    "index", "shop", "store", "catalog", "gacha", "eggindex", "collection", "leaderboard", "startergui"
+}
+
+local function estaEnCarpetaIgnorada(inst)
+    local actual = inst
+    while actual and actual ~= game do
+        if actual:IsA("ScreenGui") then
+            return true
+        end
+        local nombre = string.lower(actual.Name)
+        for _, ign in ipairs(CARPETAS_IGNORADAS) do
+            if string.find(nombre, ign, 1, true) then
+                return true
+            end
+        end
+        actual = actual.Parent
+    end
+    return false
+end
 
 local function limpiarRichText(texto)
     local s = tostring(texto or "")
@@ -775,9 +816,8 @@ end
 ejecutarAutodiagnosticoInterno = function()
     local v1, n1, s1, m1 = analizarTextoValor('<font color="#00ff00"><b>$22.83B/s</b></font> X3.03', "Rate")
     local v2, n2 = analizarTextoValor("150M", "CashPerSec")
-    local fsOk = type(writefile) == "function" and type(readfile) == "function"
     if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" and v2 == "$150M/s" and n2 == 1.5e8 then
-        return "Parser:OK | FS:" .. (fsOk and "OK" or "MEM")
+        return "Parser:OK | Bridge:" .. (bridgeLocalUrl or "Cloud")
     end
     return "Parser:WARN"
 end
@@ -952,7 +992,7 @@ local function escanearMapaInstantaneo(orden)
         if not petMatch then return end
 
         local referenciaMundo = adorneeOverride or obj
-        if esDeJugador(referenciaMundo) then return end
+        if esDeJugador(referenciaMundo) or estaEnCarpetaIgnorada(referenciaMundo) then return end
 
         local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
         local modeloPadre = referenciaMundo:FindFirstAncestorOfClass("Model")
@@ -1022,7 +1062,7 @@ local function escanearMapaInstantaneo(orden)
 end
 
 -- ============================================================================
--- 6. SERVER HOPPER CON EXPIRACIÓN TEMPORAL (TTL) Y PRIORIDAD DE SLOTS
+-- 6. SERVER HOPPER CON EXPIRACIÓN TEMPORAL (TTL)
 -- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
 local ahoraInit = os.time()
@@ -1201,7 +1241,7 @@ registrarConexion(TeleportService.TeleportInitFailed:Connect(function(jugador, t
 end))
 
 -- ============================================================================
--- 7. BUCLE PRINCIPAL (ENVÍO CON 3 REINTENTOS ANTES DE TELEPORT)
+-- 7. BUCLE PRINCIPAL
 -- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
@@ -1228,7 +1268,6 @@ while ejecucionActiva do
 
             if #resultados > 0 then
                 stats.encontrados = (stats.encontrados or 0) + #resultados
-                stats.ultimoPingGlobal = os.time()
                 guardarJsonLocal(ARCHIVO_STATS, stats)
 
                 actualizarHUD(
@@ -1237,7 +1276,7 @@ while ejecucionActiva do
                     "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. stats.encontrados
                 )
 
-                enviarJsonSync(URL_DATOS, {
+                enviarPaqueteHibrido({
                     type = "hallazgo",
                     botId = stats.botId,
                     jobId = tostring(game.JobId),
