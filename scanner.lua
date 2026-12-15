@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER v10 (AURORA STAG + PRECIOS SERVER DATA + ANTI-AFK)
+-- SAE ULTRA-FAST SCANNER v11 (DETECCIÓN ESTRICTA + PRECIOS EXACTOS SIN RUIDO)
 -- ============================================================================
 
 local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
@@ -51,10 +51,10 @@ local CATALOGO_DEFECTO = {
 local URL_DATOS_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados_v10.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache_v10.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v10.json"
-local ARCHIVO_STATS = "sae_stats_v10.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v11.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v11.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v11.json"
+local ARCHIVO_STATS = "sae_stats_v11.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
@@ -62,7 +62,6 @@ local ejecucionActiva = true
 local render3DActivo = false
 local idsOrdenesVistas = {}
 local listaOrdenesVistas = {}
-local metodoHttpDetectado = "Ninguno"
 local bridgeLocalUrl = nil
 local ultimoCmdSeqBridge = 0
 local conexionesActivas = {}
@@ -167,9 +166,9 @@ end
 local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     action = (bootPrevio and bootPrevio.action) or "start",
     mundo = (bootPrevio and bootPrevio.mundo) or "Mundo 1",
-    zona = (bootPrevio and bootPrevio.zona) or "Alien Planet",
-    pet = (bootPrevio and bootPrevio.pet) or "Aurora Stag",
-    keywords = (bootPrevio and bootPrevio.keywords) or { "aurora stag" },
+    zona = (bootPrevio and bootPrevio.zona) or "Angels & Demons",
+    pet = (bootPrevio and bootPrevio.pet) or "ALL",
+    keywords = (bootPrevio and bootPrevio.keywords) or { "pegasus", "skeleton horse", "archangel", "world burner" },
     minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
     ultimoTsControl = 0,
     idsVistos = {}
@@ -237,7 +236,7 @@ end
 asegurarAutoEjecucion()
 
 -- ============================================================================
--- 3. MINI-HUD FLOTANTE EN PLAYERGUI (CON PAUSA/PLAY Y 3D TOGGLE)
+-- 3. MINI-HUD FLOTANTE EN PLAYERGUI
 -- ============================================================================
 local uiLabels = {}
 
@@ -293,7 +292,7 @@ local function crearMiniHUD()
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT v10 | CONECTANDO..."
+        titulo.Text = "SAE BOT v11 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
@@ -380,7 +379,7 @@ local function crearMiniHUD()
         end
 
         uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Sincronizando...")
-        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: Mundo 1 - Alien Planet - Aurora Stag")
+        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. estadoActual.zona)
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
@@ -428,7 +427,7 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 4. CAPA DE RED HÍBRIDA (PUENTE LOCAL EMULADOR 10.0.2.2 + CLOUD FALLBACK)
+-- 4. CAPA DE RED HÍBRIDA
 -- ============================================================================
 local listaFuncionesRequest = {}
 if type(request) == "function" then table.insert(listaFuncionesRequest, request) end
@@ -436,12 +435,6 @@ if type(http_request) == "function" then table.insert(listaFuncionesRequest, htt
 if type(http) == "table" and type(http.request) == "function" then table.insert(listaFuncionesRequest, http.request) end
 if type(syn) == "table" and type(syn.request) == "function" then table.insert(listaFuncionesRequest, syn.request) end
 if type(fluxus) == "table" and type(fluxus.request) == "function" then table.insert(listaFuncionesRequest, fluxus.request) end
-
-if #listaFuncionesRequest > 0 then
-    metodoHttpDetectado = "request()"
-elseif type(game.HttpGet) == "function" then
-    metodoHttpDetectado = "HttpGet()"
-end
 
 local function llamarRequest(opciones)
     for _, fn in ipairs(listaFuncionesRequest) do
@@ -479,7 +472,6 @@ local function obtenerTextoHttp(url, evitarCache)
         local exito, code = esRespuestaExitosa(resReq)
         local body = resReq.Body or resReq.body
         if exito and type(body) == "string" then
-            metodoHttpDetectado = "request()"
             return body, code
         end
     end
@@ -488,7 +480,6 @@ local function obtenerTextoHttp(url, evitarCache)
         return game:HttpGet(destino)
     end)
     if okGet and type(resGet) == "string" then
-        metodoHttpDetectado = "HttpGet()"
         return resGet, 200
     end
 
@@ -756,7 +747,7 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. MOTOR DE PRECIOS DESDE DATOS DEL SERVIDOR (6 CAPAS + MUTACIONES)
+-- 5. MOTOR DE PRECIOS EXACTOS Y FILTRADO DE FALSOS POSITIVOS (v11)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
@@ -777,26 +768,14 @@ local MUTACIONES_FALLBACK = {
     neon = 1.75
 }
 
-local CARPETAS_IGNORADAS = {
-    "index", "shop", "store", "catalog", "gacha", "eggindex", "collection", "leaderboard", "startergui"
+-- Carpetas/objetos estáticos o bases de jugadores que NUNCA son spawns salvajes del mapa
+local NOMBRES_EXCLUIDOS = {
+    "index", "shop", "store", "catalog", "gacha", "eggindex", "collection",
+    "leaderboard", "startergui", "plot", "base", "tycoon", "stand", "booth",
+    "pedestal", "showcase", "display", "statue", "altar", "gate", "door",
+    "portal", "board", "chance", "machine", "banner", "sign", "lobby",
+    "backpack", "startergear", "claimed", "house", "home"
 }
-
-local function estaEnCarpetaIgnorada(inst)
-    local actual = inst
-    while actual and actual ~= game do
-        if actual:IsA("ScreenGui") then
-            return true
-        end
-        local nombre = string.lower(actual.Name)
-        for _, ign in ipairs(CARPETAS_IGNORADAS) do
-            if string.find(nombre, ign, 1, true) then
-                return true
-            end
-        end
-        actual = actual.Parent
-    end
-    return false
-end
 
 local function limpiarRichText(texto)
     local s = tostring(texto or "")
@@ -814,6 +793,54 @@ local function obtenerIdUnico(inst)
         return tostring(id)
     end
     return tostring(inst)
+end
+
+local function tienePropietarioJugador(inst)
+    local okAttr, ownerAttr = pcall(function()
+        return inst:GetAttribute("Owner") or inst:GetAttribute("OwnerId") or inst:GetAttribute("Player") or inst:GetAttribute("UserId")
+    end)
+    if okAttr and ownerAttr ~= nil and tostring(ownerAttr) ~= "" and tostring(ownerAttr) ~= "0" then
+        return true
+    end
+    for _, child in ipairs(inst:GetChildren()) do
+        local cLow = string.lower(child.Name)
+        if cLow == "owner" or cLow == "ownerid" or cLow == "player" or cLow == "claimed" then
+            if child:IsA("ObjectValue") and child.Value ~= nil then
+                return true
+            elseif child:IsA("StringValue") and child.Value ~= "" then
+                return true
+            elseif child:IsA("IntValue") or child:IsA("NumberValue") then
+                if child.Value ~= 0 then return true end
+            elseif child:IsA("BoolValue") and child.Value == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function esObjetivoNoValido(inst)
+    if not inst then return true end
+    local actual = inst
+    while actual and actual ~= game do
+        if actual:IsA("ScreenGui") or actual:IsA("SurfaceGui") or actual:IsA("Backpack") or actual:IsA("StarterGear") then
+            return true
+        end
+        if actual:IsA("Model") and Players:GetPlayerFromCharacter(actual) then
+            return true
+        end
+        if actual ~= workspace and tienePropietarioJugador(actual) then
+            return true
+        end
+        local nombre = string.lower(actual.Name)
+        for _, excl in ipairs(NOMBRES_EXCLUIDOS) do
+            if string.find(nombre, excl, 1, true) then
+                return true
+            end
+        end
+        actual = actual.Parent
+    end
+    return false
 end
 
 local function textoANumero(texto)
@@ -850,20 +877,19 @@ local function clasificarCampoNumerico(nombreCampo)
         or string.find(n, "income", 1, true) or string.find(n, "mps", 1, true)
         or string.find(n, "cps", 1, true) or string.find(n, "gps", 1, true)
         or string.find(n, "gen", 1, true) or string.find(n, "produce", 1, true)
-        or string.find(n, "output", 1, true) or string.find(n, "earn", 1, true)
-        or string.find(n, "cash", 1, true) or string.find(n, "money", 1, true)
-        or string.find(n, "stat", 1, true) or string.find(n, "power", 1, true) then
+        or string.find(n, "output", 1, true) or string.find(n, "earn", 1, true) then
         return "rate"
     end
 
     if string.find(n, "price", 1, true) or string.find(n, "cost", 1, true)
-        or string.find(n, "value", 1, true) or string.find(n, "worth", 1, true) then
+        or string.find(n, "buy", 1, true) or string.find(n, "value", 1, true) then
         return "price"
     end
 
     return nil
 end
 
+-- Retorna: textoFormateado, numero, esTasaPorSegundo (true = $/s, false = costo compra), multTexto
 local function analizarTextoValor(texto, nombreLabel)
     local limpio = limpiarRichText(texto)
     if limpio == "" then return nil, 0, false, nil end
@@ -877,6 +903,7 @@ local function analizarTextoValor(texto, nombreLabel)
         multEncontrado = string.format("X%.2f", mNum):gsub("%.00$", "")
     end
 
+    -- 1. Tasa explícita por segundo ($.../s o $.../sec)
     local conSlash = string.match(limpio, "(%$?%s*[%d%.,]+%s*[a-zA-Z]*%s*/%s*[sS][eE]?[cC]?)")
     if conSlash then
         local p = conSlash:gsub("%s+", ""):gsub("/[sS][eE][cC]$", "/s"):gsub("/[sS]$", "/s")
@@ -889,15 +916,19 @@ local function analizarTextoValor(texto, nombreLabel)
         end
     end
 
+    -- 2. Valor monetario SIN /s (es costo de compra, NO $/s)
     local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
     if conDolar then
         local p = conDolar:gsub("%s+", "")
         local num = textoANumero(p)
         if num > 0 then
-            return p, num, false, multEncontrado
+            local tipoLabel = clasificarCampoNumerico(nombreLabel)
+            local esRate = (tipoLabel == "rate")
+            return (esRate and (p .. "/s") or p), num, esRate, multEncontrado
         end
     end
 
+    -- 3. Número puro en un campo/label cuyo nombre indica tasa o precio
     local tipoCampo = clasificarCampoNumerico(nombreLabel)
     if tipoCampo == "rate" or tipoCampo == "price" then
         local num = textoANumero(limpio)
@@ -910,6 +941,7 @@ local function analizarTextoValor(texto, nombreLabel)
     return nil, 0, false, multEncontrado
 end
 
+-- Base de datos en memoria extraída de ReplicatedStorage / ServerData
 local dbServidorPets = {}
 local dbServidorMutaciones = {}
 local dbServidorListo = false
@@ -1063,39 +1095,9 @@ local function construirBaseDatosServidor(forzar)
             end
         end)
     end
-
-    local plr = Players.LocalPlayer
-    local pg = plr and plr:FindFirstChild("PlayerGui")
-    if pg then
-        for _, frame in ipairs(pg:GetDescendants()) do
-            if frame:IsA("GuiObject") then
-                local nombreItem = nil
-                local rateItem = 0
-                local priceItem = 0
-                for _, child in ipairs(frame:GetChildren()) do
-                    if child:IsA("TextLabel") and child.Text ~= "" then
-                        local txt = limpiarRichText(child.Text)
-                        local valTxt, valNum, esPorSeg = analizarTextoValor(txt, child.Name)
-                        if valTxt and valNum > 0 then
-                            if esPorSeg then
-                                rateItem = math.max(rateItem, valNum)
-                            else
-                                priceItem = math.max(priceItem, valNum)
-                            end
-                        elseif #txt >= 3 and #txt <= 38 and not string.find(txt, "%d") then
-                            nombreItem = txt
-                        end
-                    end
-                end
-                if nombreItem and (rateItem > 0 or priceItem > 0) then
-                    registrarPrecioEnDB(nombreItem, rateItem, priceItem)
-                end
-            end
-        end
-    end
 end
 
-local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoContexto)
+local function consultarRateEnServerDB(nombreVisible, kwMatch, multNum, textoContexto)
     if not dbServidorListo then
         construirBaseDatosServidor(false)
     end
@@ -1122,7 +1124,7 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
             break
         end
         for dbKey, datos in pairs(dbServidorPets) do
-            if string.find(cand, dbKey, 1, true) or string.find(dbKey, cand, 1, true) then
+            if dbKey == cand or string.find(cand, dbKey, 1, true) then
                 entrada = datos
                 break
             end
@@ -1147,14 +1149,9 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
         end
     end
 
-    if entrada then
-        if entrada.rate and entrada.rate > 0 then
-            local finalRate = entrada.rate * multEfectivo
-            return formatearNumeroCorto(finalRate, true), finalRate, multEfectivo, "ServerDB"
-        elseif entrada.price and entrada.price > 0 then
-            local finalPrice = entrada.price * multEfectivo
-            return formatearNumeroCorto(finalPrice, true), finalPrice, multEfectivo, "ServerPriceDB"
-        end
+    if entrada and entrada.rate and entrada.rate > 0 then
+        local finalRate = entrada.rate * multEfectivo
+        return formatearNumeroCorto(finalRate, true), finalRate, multEfectivo, "ServerDB"
     end
 
     if type(getgc) == "function" then
@@ -1169,9 +1166,9 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
                     if type(nVal) == "string" then
                         local nLow = string.lower(nVal)
                         for _, cand in ipairs(candidatos) do
-                            if cand ~= "" and (nLow == cand or string.find(nLow, cand, 1, true)) then
+                            if cand ~= "" and nLow == cand then
                                 local r = rawget(obj, "Rate") or rawget(obj, "CashPerSecond") or rawget(obj, "CashPerSec")
-                                    or rawget(obj, "Income") or rawget(obj, "Generation") or rawget(obj, "MPS") or rawget(obj, "Price")
+                                    or rawget(obj, "Income") or rawget(obj, "Generation") or rawget(obj, "MPS")
                                 local numR = textoANumero(r)
                                 if numR > 0 then
                                     registrarPrecioEnDB(cand, numR, 0)
@@ -1191,31 +1188,21 @@ end
 
 ejecutarAutodiagnosticoInterno = function()
     local v1, n1, s1, m1 = analizarTextoValor('<font color="#00ff00"><b>$22.83B/s</b></font> X3.03', "Rate")
-    if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" then
-        return "Parser:OK | ServerDB:" .. tostring(totalEntradasServerDB) .. " pets | Bridge:" .. (bridgeLocalUrl or "Cloud")
+    local v2, n2, s2 = analizarTextoValor('$100.10B', "Price")
+    if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" and not s2 and n2 > 1e11 then
+        return "Parser:OK (Rate vs Cost separado) | ServerDB:" .. tostring(totalEntradasServerDB)
     end
     return "Parser:WARN"
 end
 
-local function obtenerPosicionMundo(inst)
-    if not inst then return nil end
-    if inst:IsA("BasePart") then return inst.Position end
-    if inst:IsA("Attachment") then return inst.WorldPosition end
-    if inst:IsA("Model") then
-        local ok, cf = pcall(function() return inst:GetPivot() end)
-        if ok and cf then return cf.Position end
-    end
-    local part = inst:FindFirstChildWhichIsA("BasePart", true)
-    return part and part.Position or nil
-end
-
-local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMatch)
+-- Extrae datos SOLO del BillboardGui y atributos propios de este huevo/pet (sin subir a padres lejanos)
+local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, kwMatch)
     local mejorRateTxt, mejorRateNum = nil, 0
-    local mejorPrecioTxt, mejorPrecioNum = nil, 0
+    local mejorBuyTxt, mejorBuyNum = nil, 0
     local mejorMultNum = 1
     local mejorMultTxt = nil
-    local textosContexto = {}
-    local fuente = "Workspace"
+    local textosLeidos = {}
+    local fuente = "BillboardGui"
 
     local function registrarMult(mTxt)
         if not mTxt then return end
@@ -1228,31 +1215,34 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMa
 
     local function procesarTexto(txt, nombreLabel)
         if not txt or txt == "" then return end
-        table.insert(textosContexto, txt)
-        local valTxt, valNum, esPorSeg, mult = analizarTextoValor(txt, nombreLabel)
+        local limpio = limpiarRichText(txt)
+        if limpio == "" then return end
+        table.insert(textosLeidos, limpio)
+
+        local valTxt, valNum, esPorSeg, mult = analizarTextoValor(limpio, nombreLabel)
         registrarMult(mult)
-        if valTxt then
+        if valTxt and valNum > 0 then
             if esPorSeg then
                 if valNum >= mejorRateNum then
                     mejorRateTxt = valTxt
                     mejorRateNum = valNum
                 end
             else
-                if valNum >= mejorPrecioNum then
-                    mejorPrecioTxt = valTxt
-                    mejorPrecioNum = valNum
+                if valNum >= mejorBuyNum then
+                    mejorBuyTxt = valTxt
+                    mejorBuyNum = valNum
                 end
             end
         end
     end
 
-    local function revisarInstanciaCompleta(inst)
+    local function revisarInstanciaDirecta(inst, incluirDescendientes)
         if not inst then return end
         local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
         if okAttr and type(attrs) == "table" then
             for attr, val in pairs(attrs) do
                 if type(val) == "string" then
-                    table.insert(textosContexto, val)
+                    table.insert(textosLeidos, limpiarRichText(val))
                 end
                 local num = tonumber(val) or textoANumero(val)
                 if num and num > 0 then
@@ -1262,84 +1252,84 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMa
                     elseif tipo == "rate" and num >= mejorRateNum then
                         mejorRateNum = num
                         mejorRateTxt = formatearNumeroCorto(num, true)
-                    elseif tipo == "price" and num >= mejorPrecioNum then
-                        mejorPrecioNum = num
-                        mejorPrecioTxt = formatearNumeroCorto(num, false)
+                        fuente = "AtributoServer"
+                    elseif tipo == "price" and num >= mejorBuyNum then
+                        mejorBuyNum = num
+                        mejorBuyTxt = formatearNumeroCorto(num, false)
                     end
                 end
             end
         end
 
-        for _, desc in ipairs(inst:GetDescendants()) do
-            if desc:IsA("TextLabel") or desc:IsA("TextButton") or desc:IsA("TextBox") then
-                if desc.Text ~= "" then
-                    procesarTexto(desc.Text, desc.Name)
+        local lista = incluirDescendientes and inst:GetDescendants() or inst:GetChildren()
+        for _, child in ipairs(lista) do
+            if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
+                if child.Visible and child.Text ~= "" then
+                    procesarTexto(child.Text, child.Name)
                 end
-            elseif desc:IsA("ValueBase") then
-                local num = tonumber(desc.Value) or textoANumero(desc.Value)
+            elseif child:IsA("ValueBase") then
+                local num = tonumber(child.Value) or textoANumero(child.Value)
                 if num and num > 0 then
-                    local tipo = clasificarCampoNumerico(desc.Name)
+                    local tipo = clasificarCampoNumerico(child.Name)
                     if tipo == "mult" and num > 1 and num < 10000 then
                         registrarMult(string.format("X%.2f", num):gsub("%.00$", ""))
                     elseif tipo == "rate" and num >= mejorRateNum then
                         mejorRateNum = num
                         mejorRateTxt = formatearNumeroCorto(num, true)
-                    elseif tipo == "price" and num >= mejorPrecioNum then
-                        mejorPrecioNum = num
-                        mejorPrecioTxt = formatearNumeroCorto(num, false)
+                        fuente = "ValueServer"
+                    elseif tipo == "price" and num >= mejorBuyNum then
+                        mejorBuyNum = num
+                        mejorBuyTxt = formatearNumeroCorto(num, false)
                     end
                 end
             end
         end
     end
 
-    if guiPadre then
-        revisarInstanciaCompleta(guiPadre)
+    -- 1. Revisar el BillboardGui propio del huevo
+    if guiHuevo then
+        revisarInstanciaDirecta(guiHuevo, true)
     end
 
-    local actual = obj
-    for _ = 1, 5 do
-        if not actual or actual == workspace or actual == game then break end
-        local nLow = string.lower(actual.Name)
-        if nLow == "plots" or nLow == "bases" or nLow == "map" or nLow == "world" or nLow == "eggs" or nLow == "pets" then
-            break
-        end
-        revisarInstanciaCompleta(actual)
-        actual = actual.Parent
-    end
-
-    if mejorRateNum == 0 and mejorPrecioNum == 0 then
-        local posObj = obtenerPosicionMundo(modeloPadre or obj)
-        if posObj then
-            for _, desc in ipairs(workspace:GetDescendants()) do
-                if desc:IsA("BillboardGui") or desc:IsA("SurfaceGui") then
-                    local posGui = obtenerPosicionMundo(desc.Adornee or desc.Parent)
-                    if posGui and (posGui - posObj).Magnitude <= 18 then
-                        revisarInstanciaCompleta(desc)
-                    end
-                end
+    -- 2. Revisar solo atributos e hijos directos del modelo/parte del huevo (NUNCA subir a carpetas padre)
+    if entidadMundo and entidadMundo ~= workspace then
+        revisarInstanciaDirecta(entidadMundo, false)
+        for _, child in ipairs(entidadMundo:GetChildren()) do
+            if child:IsA("BillboardGui") and child.Enabled and child ~= guiHuevo then
+                revisarInstanciaDirecta(child, true)
             end
         end
     end
 
-    local displayPrincipal = mejorRateTxt or (mejorPrecioTxt and (mejorPrecioTxt .. "/s")) or nil
-    local numeroPrincipal = mejorRateNum > 0 and mejorRateNum or mejorPrecioNum
+    -- 3. Si el cartel del huevo no mostraba $/s (ej: solo mostraba costo de compra o nombre), buscar $/s real en ServerDB
+    local displayFinal = mejorRateTxt
+    local numFinal = mejorRateNum
 
-    if numeroPrincipal == 0 then
-        local ctxStr = table.concat(textosContexto, " ")
-        local dbTxt, dbNum, dbMult, dbFuente = consultarPrecioEnServerDB(nombreVisible, kwMatch, mejorMultNum, ctxStr)
+    if numFinal == 0 then
+        local ctxStr = table.concat(textosLeidos, " ")
+        local dbTxt, dbNum, dbMult, dbFuente = consultarRateEnServerDB(nombreVisible, kwMatch, mejorMultNum, ctxStr)
         if dbNum > 0 then
-            displayPrincipal = dbTxt
-            numeroPrincipal = dbNum
+            displayFinal = dbTxt
+            numFinal = dbNum
             fuente = dbFuente or "ServerDB"
             if dbMult > mejorMultNum then
                 mejorMultNum = dbMult
                 mejorMultTxt = string.format("X%.2f", dbMult):gsub("%.00$", "")
             end
+        elseif mejorBuyTxt and mejorBuyNum > 0 then
+            -- Mostrar claramente como Costo en lugar de inventar $/s
+            displayFinal = "Costo: " .. mejorBuyTxt
+            numFinal = 0
+            fuente = "CostoHuevo"
         end
     end
 
-    return (displayPrincipal or "$0/s"), numeroPrincipal, (mejorMultTxt or "X1.00"), fuente
+    local rawResumen = table.concat(textosLeidos, " | ")
+    if #rawResumen > 120 then
+        rawResumen = string.sub(rawResumen, 1, 117) .. "..."
+    end
+
+    return (displayFinal or "$0/s"), numFinal, (mejorMultTxt or "X1.00"), fuente, rawResumen
 end
 
 local function prepararKeywordsLower(keywords)
@@ -1353,25 +1343,64 @@ local function prepararKeywordsLower(keywords)
     return lista
 end
 
-local function buscarKeyword(texto, keywordsLower)
-    local lower = string.lower(limpiarRichText(texto))
+-- Coincidencia precisa de pet (evita falsos positivos con carteles descriptivos largos)
+local function coincideNombrePet(texto, keywordsLower)
+    local limpio = limpiarRichText(texto)
+    if limpio == "" or #limpio > 46 then
+        return nil
+    end
+    local lower = string.lower(limpio)
+    -- Descartar títulos de zona o frases descriptivas de tablero
+    if string.find(lower, "chance", 1, true) or string.find(lower, "unlock", 1, true)
+        or string.find(lower, "collect", 1, true) or string.find(lower, "index", 1, true)
+        or string.find(lower, "%", 1, true) then
+        return nil
+    end
+
     for _, kw in ipairs(keywordsLower) do
-        if string.find(lower, kw, 1, true) then
+        if lower == kw then
+            return kw
+        end
+        -- Permitir prefijos/sufijos cortos como "Golden Archangel" o "Archangel Egg"
+        local padded = " " .. lower .. " "
+        local kwPad = " " .. kw .. " "
+        if string.find(padded, kwPad, 1, true) then
             return kw
         end
     end
     return nil
 end
 
-local function esDeJugador(obj)
-    local actual = obj
-    while actual and actual ~= workspace do
-        if actual:IsA("Model") and Players:GetPlayerFromCharacter(actual) then
-            return true
-        end
-        actual = actual.Parent
+local function obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
+    local gui = guiPadre
+    if not gui and obj then
+        gui = obj:FindFirstAncestorWhichIsA("BillboardGui")
     end
-    return false
+
+    -- Si viene de un BillboardGui, debe estar habilitado y anclado a una pieza/modelo visible en workspace
+    if gui then
+        if not gui.Enabled then return nil, nil end
+        local target = adorneeOverride or gui.Adornee or gui.Parent
+        if not target or not target:IsDescendantOf(workspace) then return nil, nil end
+        if esObjetivoNoValido(target) then return nil, nil end
+
+        local modelo = target:IsA("Model") and target or target:FindFirstAncestorOfClass("Model")
+        if modelo == workspace then modelo = nil end
+        local entidad = modelo or target
+        if esObjetivoNoValido(entidad) then return nil, nil end
+        return entidad, gui
+    end
+
+    -- Si viene de un Model en workspace, exigir que tenga un BillboardGui activo (así se descartan estatuas y decoraciones)
+    if obj and obj:IsA("Model") and obj ~= workspace then
+        if esObjetivoNoValido(obj) then return nil, nil end
+        local bb = obj:FindFirstChildWhichIsA("BillboardGui", true)
+        if bb and bb.Enabled then
+            return obj, bb
+        end
+    end
+
+    return nil, nil
 end
 
 local function escanearMapaInstantaneo(orden)
@@ -1391,59 +1420,36 @@ local function escanearMapaInstantaneo(orden)
         local nombreVisible = nil
 
         if obj:IsA("TextLabel") then
-            if obj.Text ~= "" then
-                petMatch = buscarKeyword(obj.Text, keywordsLower)
+            if obj.Visible and obj.Text ~= "" then
+                petMatch = coincideNombrePet(obj.Text, keywordsLower)
                 if petMatch then
                     nombreVisible = limpiarRichText(obj.Text)
                 end
             end
-        elseif obj:IsA("Model") or obj:IsA("BasePart") then
-            petMatch = buscarKeyword(obj.Name, keywordsLower)
+        elseif obj:IsA("Model") then
+            petMatch = coincideNombrePet(obj.Name, keywordsLower)
             if petMatch then
                 nombreVisible = obj.Name
-            else
-                local okAttr, attrs = pcall(function() return obj:GetAttributes() end)
-                if okAttr and type(attrs) == "table" then
-                    for _, val in pairs(attrs) do
-                        if type(val) == "string" then
-                            petMatch = buscarKeyword(val, keywordsLower)
-                            if petMatch then
-                                nombreVisible = limpiarRichText(val)
-                                break
-                            end
-                        end
-                    end
-                end
-            end
-        elseif obj:IsA("StringValue") then
-            petMatch = buscarKeyword(obj.Value, keywordsLower)
-            if petMatch then
-                nombreVisible = limpiarRichText(obj.Value)
             end
         end
 
         if not petMatch then return end
 
-        local referenciaMundo = adorneeOverride or obj
-        if esDeJugador(referenciaMundo) or estaEnCarpetaIgnorada(referenciaMundo) then return end
+        local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui")
+        local entidad, guiHuevo = obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
+        if not entidad then return end
 
-        local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-        local modeloPadre = referenciaMundo:FindFirstAncestorOfClass("Model")
-        if modeloPadre == workspace then modeloPadre = nil end
-
-        local contenedor = modeloPadre or guiPadre or referenciaMundo
-        local clave = obtenerIdUnico(contenedor) .. "_" .. petMatch
+        local clave = obtenerIdUnico(entidad) .. "_" .. petMatch
         if yaRegistrados[clave] then return end
 
-        local precioTxt, precioNum, multTxt, fuentePrecio = extraerDatosHuevo(
-            referenciaMundo,
-            guiPadre,
-            modeloPadre,
+        local precioTxt, precioNum, multTxt, fuentePrecio, rawTexto = extraerDatosHuevoPreciso(
+            entidad,
+            guiHuevo,
             nombreVisible,
             petMatch
         )
 
-        if minPrice > 0 and precioNum > 0 and precioNum < minPrice then
+        if minPrice > 0 and precioNum < minPrice then
             return
         end
 
@@ -1454,6 +1460,8 @@ local function escanearMapaInstantaneo(orden)
             multiplicador = multTxt,
             precioNum = precioNum,
             fuente = fuentePrecio,
+            ruta = entidad:GetFullName(),
+            rawTexto = rawTexto,
             detalle = orden.zona
         })
     end
@@ -1468,8 +1476,10 @@ local function escanearMapaInstantaneo(orden)
     if pg then
         for _, gui in ipairs(pg:GetDescendants()) do
             if (not miniHud or not gui:IsDescendantOf(miniHud))
-                and (gui:IsA("BillboardGui") or gui:IsA("SurfaceGui"))
-                and gui.Adornee then
+                and gui:IsA("BillboardGui")
+                and gui.Enabled
+                and gui.Adornee
+                and gui.Adornee:IsDescendantOf(workspace) then
                 for _, desc in ipairs(gui:GetDescendants()) do
                     pcall(evaluar, desc, gui.Adornee)
                 end
@@ -1485,8 +1495,8 @@ local function escanearMapaInstantaneo(orden)
         if pg then
             connPg = pg.DescendantAdded:Connect(function(obj)
                 if miniHud and obj:IsDescendantOf(miniHud) then return end
-                local gui = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-                if gui and gui.Adornee then
+                local gui = obj:FindFirstAncestorWhichIsA("BillboardGui")
+                if gui and gui.Enabled and gui.Adornee and gui.Adornee:IsDescendantOf(workspace) then
                     pcall(evaluar, obj, gui.Adornee)
                 end
             end)
