@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE SILENT SCANNER v14 (ARCEUS SAFE + FAST BRIDGE + FULL KILL SWITCH)
+-- SAE SILENT SCANNER v15 (COMPLETO: ARCEUS SAFE + CONEXIÓN INSTANTÁNEA + KILL)
 -- ============================================================================
 
 local getEnvFn = type(getgenv) == "function" and getgenv or nil
@@ -23,14 +23,17 @@ local CONFIG = {
     Canal = "sae-huevos-privado-94821",
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
     PuentesBase = {
+        "http://192.168.1.7:8765",
         "http://10.0.2.2:8765",
         "http://127.0.0.1:8765"
     },
+    TimeoutLocalSeg = 2,
+    TimeoutApiSeg = 5,
     EsperaMinimaNatural = 1.6,
     EsperaMaximaNatural = 2.6,
     TiempoEsperaSpawn = 0.85,
-    IntervaloSyncLocal = 0.65,
-    IntervaloSyncCloud = 2.0,
+    IntervaloSyncLocal = 0.55,
+    IntervaloSyncCloud = 1.8,
     IntervaloHeartbeatSeg = 8,
     ExpiracionServidorSeg = 86400,
     MaxHistorialServidores = 5000,
@@ -57,7 +60,7 @@ local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
 local ARCHIVO_HISTORIAL = "sae_visitados_v12.json"
 local ARCHIVO_SERVIDORES = "sae_servers_cache_v12.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v14.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v15.json"
 local ARCHIVO_STATS = "sae_stats_v12.json"
 
 local PlaceId = game.PlaceId
@@ -66,6 +69,7 @@ local ejecucionActiva = true
 local idsOrdenesVistas = {}
 local listaOrdenesVistas = {}
 local bridgeLocalUrl = nil
+local usandoCloudFallback = false
 local ultimoCmdSeqBridge = 0
 local conexionesActivas = {}
 local ordenAscendenteAPI = false
@@ -115,9 +119,9 @@ local function guardarJsonLocal(archivo, tabla)
 end
 
 local bootPrevio = nil
-if type(envLocal.__sae_boot_v14) == "string" and envLocal.__sae_boot_v14 ~= "" then
+if type(envLocal.__sae_boot_v15) == "string" and envLocal.__sae_boot_v15 ~= "" then
     local okB, parsedB = pcall(function()
-        return HttpService:JSONDecode(envLocal.__sae_boot_v14)
+        return HttpService:JSONDecode(envLocal.__sae_boot_v15)
     end)
     if okB and type(parsedB) == "table" then
         bootPrevio = parsedB
@@ -146,7 +150,7 @@ local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     pet = (bootPrevio and bootPrevio.pet) or "Aurora Stag",
     keywords = (bootPrevio and bootPrevio.keywords) or { "aurora stag" },
     minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
-    lanUrl = (bootPrevio and bootPrevio.lanUrl) or nil,
+    lanUrl = (bootPrevio and bootPrevio.lanUrl) or "http://192.168.1.7:8765",
     ultimoTsControl = 0,
     idsVistos = {}
 })
@@ -176,7 +180,7 @@ local function registrarOrdenVista(msgId)
 end
 
 local function limpiarAutoEjecucion()
-    envLocal.__sae_boot_v14 = nil
+    envLocal.__sae_boot_v15 = nil
     if type(writefile) == "function" then
         pcall(function()
             writefile("autoexec/sae_autoboot.lua", "-- SAE Bot detenido por completo\n")
@@ -208,7 +212,7 @@ local function asegurarAutoEjecucion()
     })
 
     local loaderCode = string.format(
-        'if type(getgenv)=="function" then getgenv().__sae_boot_v14=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
+        'if type(getgenv)=="function" then getgenv().__sae_boot_v15=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
         bootJson,
         CONFIG.UrlScript
     )
@@ -297,17 +301,17 @@ local function crearMiniHUD()
         local contenedor = obtenerContenedorUISeguro()
         if not contenedor or not ejecucionActiva then return end
 
-        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v14")
+        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v15")
         if viejo then pcall(function() viejo:Destroy() end) end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "SAE_SilentHUD_v14"
+        gui.Name = "SAE_SilentHUD_v15"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = false
         gui.DisplayOrder = 1
         hudGuiInstancia = gui
 
-        -- Posicionado abajo a la izquierda para dejar 100% libre el ícono flotante de Arceus X
+        -- Ubicado abajo a la izquierda para dejar 100% libre el ícono flotante de Arceus X
         local panel = Instance.new("Frame")
         panel.Name = "MainFrame"
         panel.Size = UDim2.new(0, 365, 0, 80)
@@ -344,8 +348,8 @@ local function crearMiniHUD()
         titulo.TextXAlignment = Enum.TextXAlignment.Left
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
-        titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
-        titulo.Text = "SAE v14 | CONECTANDO..."
+        titulo.TextColor3 = Color3.fromRGB(252, 211, 77)
+        titulo.Text = "SAE [" .. stats.botId .. "] | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
@@ -389,7 +393,7 @@ local function crearMiniHUD()
         btnMinCorner.CornerRadius = UDim.new(0, 5)
         btnMinCorner.Parent = btnMin
 
-        -- Botón rojo X para detener y descargar el script por completo
+        -- Botón rojo X para detener y cerrar el script por completo
         local btnKill = Instance.new("TextButton")
         btnKill.Size = UDim2.new(0, 20, 0, 16)
         btnKill.Position = UDim2.new(1, -24, 0.5, -8)
@@ -430,7 +434,7 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Modo: Silencioso | X = Detener Total")
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Enlazando puente 192.168.1.7:8765...")
         uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. estadoActual.zona)
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
@@ -482,7 +486,7 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 4. CAPA DE RED HÍBRIDA PARALELA (CONEXIÓN INMEDIATA)
+-- 4. CAPA DE RED HÍBRIDA PARALELA CON TIMEOUT CORTO (CONEXIÓN INMEDIATA)
 -- ============================================================================
 local listaFuncionesRequest = {}
 if type(request) == "function" then table.insert(listaFuncionesRequest, request) end
@@ -491,7 +495,8 @@ if type(http) == "table" and type(http.request) == "function" then table.insert(
 if type(syn) == "table" and type(syn.request) == "function" then table.insert(listaFuncionesRequest, syn.request) end
 if type(fluxus) == "table" and type(fluxus.request) == "function" then table.insert(listaFuncionesRequest, fluxus.request) end
 
-local function llamarRequest(opciones)
+local function llamarRequest(opciones, timeoutSeg)
+    opciones.Timeout = timeoutSeg or CONFIG.TimeoutLocalSeg
     for _, fn in ipairs(listaFuncionesRequest) do
         local ok, res = pcall(fn, opciones)
         if ok and type(res) == "table" then
@@ -516,13 +521,13 @@ local function esRespuestaExitosa(res)
     return false, code
 end
 
-local function obtenerTextoHttp(url, evitarCache)
+local function obtenerTextoHttp(url, evitarCache, timeoutSeg)
     local destino = evitarCache and urlSinCache(url) or url
 
     local okReq, resReq = llamarRequest({
         Url = destino,
         Method = "GET"
-    })
+    }, timeoutSeg)
     if okReq and type(resReq) == "table" then
         local exito, code = esRespuestaExitosa(resReq)
         local body = resReq.Body or resReq.body
@@ -541,7 +546,7 @@ local function obtenerTextoHttp(url, evitarCache)
     return nil, 0
 end
 
-local function enviarJsonSync(url, datosTabla, maxIntentos)
+local function enviarJsonSync(url, datosTabla, maxIntentos, timeoutSeg)
     local intentos = maxIntentos or 1
     local payload = HttpService:JSONEncode(datosTabla)
 
@@ -554,7 +559,7 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
                 ["Content-Type"] = "application/json"
             },
             Body = payload
-        })
+        }, timeoutSeg)
         if okReq and type(resReq) == "table" then
             local exito = esRespuestaExitosa(resReq)
             if exito then
@@ -603,7 +608,7 @@ local descubriendoEnCurso = false
 
 local function descubrirPuenteLocal()
     if bridgeLocalUrl then
-        local body = obtenerTextoHttp(bridgeLocalUrl .. "/health", true)
+        local body = obtenerTextoHttp(bridgeLocalUrl .. "/health", true, CONFIG.TimeoutLocalSeg)
         if body and string.find(body, '"ok":true', 1, true) then
             return bridgeLocalUrl
         end
@@ -620,17 +625,21 @@ local function descubrirPuenteLocal()
 
     for _, base in ipairs(candidatos) do
         task.spawn(function()
-            local body = obtenerTextoHttp(base .. "/health", true)
+            local t0 = os.clock()
+            local body = obtenerTextoHttp(base .. "/health", true, CONFIG.TimeoutLocalSeg)
             if body and string.find(body, '"ok":true', 1, true) and not encontrado then
                 encontrado = base
                 bridgeLocalUrl = base
+                usandoCloudFallback = false
+                local ms = math.floor((os.clock() - t0) * 1000)
+                marcarEstadoRed(true, ms)
                 asegurarAutoEjecucion()
             end
         end)
     end
 
     local inicio = os.clock()
-    while not encontrado and (os.clock() - inicio) < 1.2 and ejecucionActiva do
+    while not encontrado and (os.clock() - inicio) < 1.8 and ejecucionActiva do
         task.wait(0.05)
     end
 
@@ -643,7 +652,7 @@ local reiniciarHistorialLocal
 enviarPaqueteHibrido = function(datosTabla, maxIntentos)
     local intentos = maxIntentos or 2
     if bridgeLocalUrl then
-        local okLocal, msLocal = enviarJsonSync(bridgeLocalUrl .. "/api/bot", datosTabla, intentos)
+        local okLocal, msLocal = enviarJsonSync(bridgeLocalUrl .. "/api/bot", datosTabla, intentos, CONFIG.TimeoutLocalSeg)
         if okLocal then
             marcarEstadoRed(true, msLocal)
             return true, msLocal
@@ -653,15 +662,16 @@ enviarPaqueteHibrido = function(datosTabla, maxIntentos)
 
     local puente = descubrirPuenteLocal()
     if puente then
-        local okLocal, msLocal = enviarJsonSync(puente .. "/api/bot", datosTabla, intentos)
+        local okLocal, msLocal = enviarJsonSync(puente .. "/api/bot", datosTabla, intentos, CONFIG.TimeoutLocalSeg)
         if okLocal then
             marcarEstadoRed(true, msLocal)
             return true, msLocal
         end
     end
 
-    local okCloud, msCloud = enviarJsonSync(URL_DATOS_CLOUD, datosTabla, 1)
+    local okCloud, msCloud = enviarJsonSync(URL_DATOS_CLOUD, datosTabla, 1, CONFIG.TimeoutApiSeg)
     if okCloud then
+        usandoCloudFallback = true
         marcarEstadoRed(true, msCloud)
         return true, msCloud
     end
@@ -787,7 +797,7 @@ local function procesarComandosControl()
         if puente then
             local t0 = os.clock()
             local queryUrl = puente .. "/api/bot?botId=" .. HttpService:UrlEncode(stats.botId) .. "&sinceSeq=" .. tostring(ultimoCmdSeqBridge)
-            local cuerpo = obtenerTextoHttp(queryUrl, true)
+            local cuerpo = obtenerTextoHttp(queryUrl, true, CONFIG.TimeoutLocalSeg)
             local latencia = math.floor((os.clock() - t0) * 1000)
             if cuerpo then
                 marcarEstadoRed(true, latencia)
@@ -809,12 +819,13 @@ local function procesarComandosControl()
         end
 
         local t0 = os.clock()
-        local cuerpo = obtenerTextoHttp(URL_CONTROL_CLOUD .. "/json?poll=1&since=45s", true)
+        local cuerpo = obtenerTextoHttp(URL_CONTROL_CLOUD .. "/json?poll=1&since=45s", true, CONFIG.TimeoutApiSeg)
         if not cuerpo then
             marcarEstadoRed(false, nil, "ABRE ABRIR_INDEX_ADMIN.bat")
             return
         end
         local latencia = math.floor((os.clock() - t0) * 1000)
+        usandoCloudFallback = true
         marcarEstadoRed(true, latencia)
 
         for linea in string.gmatch(cuerpo, "[^\r\n]+") do
@@ -847,7 +858,7 @@ task.spawn(function()
             ultimoPing = os.clock()
             notificarPresenciaWeb("bot_heartbeat")
         end
-        task.wait(bridgeLocalUrl and CONFIG.IntervaloSyncLocal or CONFIG.IntervaloSyncCloud)
+        task.wait((bridgeLocalUrl and not usandoCloudFallback) and CONFIG.IntervaloSyncLocal or CONFIG.IntervaloSyncCloud)
     end
 end)
 
@@ -1403,7 +1414,7 @@ local function reservarServidorEnPuente(candidatoJobId)
         botId = stats.botId,
         currentJobId = tostring(game.JobId),
         jobId = tostring(candidatoJobId)
-    }, 1)
+    }, 1, CONFIG.TimeoutLocalSeg)
     if ok and type(body) == "string" then
         local okJ, resp = pcall(function() return HttpService:JSONDecode(body) end)
         if okJ and type(resp) == "table" and resp.ok then
@@ -1430,7 +1441,7 @@ local function rellenarCacheServidoresUnicos()
                 url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
             end
 
-            local cuerpo = obtenerTextoHttp(url, false)
+            local cuerpo = obtenerTextoHttp(url, false, CONFIG.TimeoutApiSeg)
             if not cuerpo then break end
 
             local okDecode, datos = pcall(function()
