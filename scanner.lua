@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER (PRECIO INSTANTÁNEO + SYNC EN SEGUNDO PLANO + SIN 3D)
+-- SAE ULTRA-FAST SCANNER (MINI-HUD NO INVASIVO + ARCEUS X Y BOTONES VISIBLES)
 -- ============================================================================
 
 local HttpService = game:GetService("HttpService")
@@ -7,13 +7,13 @@ local TeleportService = game:GetService("TeleportService")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
-local CoreGui = game:GetService("CoreGui")
+local UserInputService = game:GetService("UserInputService")
 
 local CONFIG = {
-    Canal = "sae-huevos-privado-94821", -- Debe coincidir con el canal en index.html
+    Canal = "sae-huevos-privado-94821", -- Debe coincidir con index.html
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
-    TiempoEsperaSpawn = 0.65,           -- Escaneo ultrarrápido (si ya cargó, es instantáneo)
-    IntervaloSyncBg = 0.6,              -- Sincronización en hilo paralelo sin frenar el bot
+    TiempoEsperaSpawn = 0.65,
+    IntervaloSyncBg = 0.6,
     MaxHistorial = 160,
     MaxPaginasAPI = 4,
     CacheServidoresSeg = 120
@@ -30,90 +30,190 @@ local ARCHIVO_STATS = "sae_stats.json"
 local PlaceId = game.PlaceId
 local saltando = false
 local ejecucionActiva = true
+local render3DActivo = false
 
 -- ============================================================================
--- 1. PANTALLA BLANCA INMEDIATA Y APAGADO DE 3D
+-- 1. CONTROL DE RENDERIZADO 3D (MANTIENE UI DEL JUEGO Y ARCEUS X VISIBLES)
 -- ============================================================================
-local uiLabels = {}
-local function crearPantallaBlanca()
-    local viejo = (type(gethui) == "function" and gethui():FindFirstChild("SAE_PantallaBlanca"))
-        or CoreGui:FindFirstChild("SAE_PantallaBlanca")
-    if viejo then pcall(function() viejo:Destroy() end) end
-
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "SAE_PantallaBlanca"
-    gui.IgnoreGuiInset = true
-    gui.ResetOnSpawn = false
-    gui.DisplayOrder = 2147483647
-
-    local fondo = Instance.new("Frame")
-    fondo.Size = UDim2.fromScale(1, 1)
-    fondo.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-    fondo.BorderSizePixel = 0
-    fondo.ZIndex = 999990
-    fondo.Parent = gui
-
-    local contenedor = Instance.new("Frame")
-    contenedor.Size = UDim2.new(1, -40, 0, 170)
-    contenedor.Position = UDim2.new(0, 20, 0.5, -85)
-    contenedor.BackgroundTransparency = 1
-    contenedor.ZIndex = 999995
-    contenedor.Parent = fondo
-
-    local layout = Instance.new("UIListLayout")
-    layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-    layout.VerticalAlignment = Enum.VerticalAlignment.Center
-    layout.Padding = UDim.new(0, 8)
-    layout.Parent = contenedor
-
-    local function crearLinea(tamano, color, texto)
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, 0, 0, tamano + 10)
-        lbl.BackgroundTransparency = 1
-        lbl.TextColor3 = color
-        lbl.Font = Enum.Font.Code
-        lbl.TextSize = tamano
-        lbl.TextWrapped = true
-        lbl.ZIndex = 999999
-        lbl.Text = texto
-        lbl.Parent = contenedor
-        return lbl
+local function aplicarEstado3D(activo)
+    render3DActivo = activo
+    pcall(function()
+        RunService:Set3dRenderingEnabled(activo)
+    end)
+    if type(set3drendering) == "function" then
+        pcall(set3drendering, activo)
     end
-
-    uiLabels.titulo = crearLinea(17, Color3.fromRGB(15, 15, 15), "SAE ULTRA BOT | CONECTADO EN TIEMPO REAL")
-    uiLabels.estado = crearLinea(14, Color3.fromRGB(16, 140, 95), "Estado: Escaneando...")
-    uiLabels.objetivo = crearLinea(13, Color3.fromRGB(70, 70, 85), "Objetivo: Cargando...")
-    uiLabels.metricas = crearLinea(12, Color3.fromRGB(120, 120, 130), "Server: " .. string.sub(game.JobId, 1, 8))
-
-    local montado = false
-    if type(gethui) == "function" then
-        montado = pcall(function() gui.Parent = gethui() end)
-    end
-    if not montado then
-        montado = pcall(function() gui.Parent = CoreGui end)
-    end
-    if not montado then
-        task.spawn(function()
-            local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
-            local pg = plr:WaitForChild("PlayerGui", 10)
-            if pg then gui.Parent = pg end
+    if not activo then
+        pcall(function()
+            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            Lighting.GlobalShadows = false
         end)
     end
 end
 
-crearPantallaBlanca()
+aplicarEstado3D(false)
 
-local function desactivar3D()
-    pcall(function() RunService:Set3dRenderingEnabled(false) end)
-    if type(set3drendering) == "function" then pcall(set3drendering, false) end
-    pcall(function()
-        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-        Lighting.GlobalShadows = false
-        Lighting.FogEnd = 0
+-- ============================================================================
+-- 2. MINI-HUD COMPACTO EN PLAYERGUI (NO TAPA ARCEUS X NI BOTONES DEL JUEGO)
+-- ============================================================================
+local uiLabels = {}
+
+local function crearMiniHUD()
+    task.spawn(function()
+        local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
+        local pg = plr:WaitForChild("PlayerGui", 15)
+        if not pg then return end
+
+        local viejo = pg:FindFirstChild("SAE_MiniHUD")
+        if viejo then pcall(function() viejo:Destroy() end) end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "SAE_MiniHUD"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = false
+        gui.DisplayOrder = 1 -- Bajo para que Arceus X y los menús del juego siempre estén encima
+
+        local panel = Instance.new("Frame")
+        panel.Name = "Panel"
+        panel.Size = UDim2.new(0, 340, 0, 84)
+        panel.Position = UDim2.new(0.5, -170, 0, 6)
+        panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+        panel.BackgroundTransparency = 0.12
+        panel.BorderSizePixel = 0
+        panel.Active = true
+        panel.Parent = gui
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 10)
+        corner.Parent = panel
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(59, 130, 246)
+        stroke.Thickness = 1.2
+        stroke.Parent = panel
+
+        -- Barra superior del mini-panel (arrastrable)
+        local topBar = Instance.new("Frame")
+        topBar.Size = UDim2.new(1, 0, 0, 24)
+        topBar.BackgroundColor3 = Color3.fromRGB(22, 32, 56)
+        topBar.BorderSizePixel = 0
+        topBar.Parent = panel
+
+        local topCorner = Instance.new("UICorner")
+        topCorner.CornerRadius = UDim.new(0, 10)
+        topCorner.Parent = topBar
+
+        local titulo = Instance.new("TextLabel")
+        titulo.Size = UDim2.new(1, -110, 1, 0)
+        titulo.Position = UDim2.new(0, 10, 0, 0)
+        titulo.BackgroundTransparency = 1
+        titulo.TextXAlignment = Enum.TextXAlignment.Left
+        titulo.Font = Enum.Font.Code
+        titulo.TextSize = 11
+        titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
+        titulo.Text = "SAE BOT | CONECTANDO..."
+        titulo.Parent = topBar
+        uiLabels.titulo = titulo
+
+        -- Botón toggle 3D: OFF / ON
+        local btn3D = Instance.new("TextButton")
+        btn3D.Size = UDim2.new(0, 62, 0, 18)
+        btn3D.Position = UDim2.new(1, -94, 0.5, -9)
+        btn3D.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        btn3D.TextColor3 = Color3.fromRGB(252, 211, 77)
+        btn3D.Font = Enum.Font.Code
+        btn3D.TextSize = 10
+        btn3D.Text = "3D: OFF"
+        btn3D.BorderSizePixel = 0
+        btn3D.Parent = topBar
+
+        local btn3DCorner = Instance.new("UICorner")
+        btn3DCorner.CornerRadius = UDim.new(0, 5)
+        btn3DCorner.Parent = btn3D
+
+        btn3D.MouseButton1Click:Connect(function()
+            aplicarEstado3D(not render3DActivo)
+            btn3D.Text = render3DActivo and "3D: ON" or "3D: OFF"
+            btn3D.TextColor3 = render3DActivo and Color3.fromRGB(110, 231, 183) or Color3.fromRGB(252, 211, 77)
+        end)
+
+        -- Botón minimizar/expandir mini-panel
+        local minimizado = false
+        local btnMin = Instance.new("TextButton")
+        btnMin.Size = UDim2.new(0, 22, 0, 18)
+        btnMin.Position = UDim2.new(1, -28, 0.5, -9)
+        btnMin.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        btnMin.TextColor3 = Color3.fromRGB(248, 250, 252)
+        btnMin.Font = Enum.Font.Code
+        btnMin.TextSize = 12
+        btnMin.Text = "-"
+        btnMin.BorderSizePixel = 0
+        btnMin.Parent = topBar
+
+        local btnMinCorner = Instance.new("UICorner")
+        btnMinCorner.CornerRadius = UDim.new(0, 5)
+        btnMinCorner.Parent = btnMin
+
+        -- Cuerpo de textos del mini-panel
+        local body = Instance.new("Frame")
+        body.Size = UDim2.new(1, -16, 1, -28)
+        body.Position = UDim2.new(0, 8, 0, 26)
+        body.BackgroundTransparency = 1
+        body.Parent = panel
+
+        local function crearLinea(posY, color, texto)
+            local lbl = Instance.new("TextLabel")
+            lbl.Size = UDim2.new(1, 0, 0, 17)
+            lbl.Position = UDim2.new(0, 0, 0, posY)
+            lbl.BackgroundTransparency = 1
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.TextTruncate = Enum.TextTruncate.AtEnd
+            lbl.Font = Enum.Font.Code
+            lbl.TextSize = 11
+            lbl.TextColor3 = color
+            lbl.Text = texto
+            lbl.Parent = body
+            return lbl
+        end
+
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Listo")
+        uiLabels.objetivo = crearLinea(18, Color3.fromRGB(226, 232, 240), "Objetivo: Cargando...")
+        uiLabels.metricas = crearLinea(36, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
+
+        btnMin.MouseButton1Click:Connect(function()
+            minimizado = not minimizado
+            body.Visible = not minimizado
+            panel.Size = minimizado and UDim2.new(0, 340, 0, 24) or UDim2.new(0, 340, 0, 84)
+            btnMin.Text = minimizado and "+" or "-"
+        end)
+
+        -- Soporte táctil y de ratón para arrastrar el mini-panel
+        local arrastrando = false
+        local inicioDrag, posInicial
+        topBar.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                arrastrando = true
+                inicioDrag = input.Position
+                posInicial = panel.Position
+            end
+        end)
+        UserInputService.InputChanged:Connect(function(input)
+            if arrastrando and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - inicioDrag
+                panel.Position = UDim2.new(posInicial.X.Scale, posInicial.X.Offset + delta.X, posInicial.Y.Scale, posInicial.Y.Offset + delta.Y)
+            end
+        end)
+        UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                arrastrando = false
+            end
+        end)
+
+        gui.Parent = pg
     end)
 end
 
-desactivar3D()
+crearMiniHUD()
 
 local function actualizarHUD(estado, objetivo, metricas)
     if estado and uiLabels.estado then uiLabels.estado.Text = estado end
@@ -122,7 +222,7 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 2. PERSISTENCIA EN TELEPORT Y ARCHIVOS LOCALES
+-- 3. PERSISTENCIA EN TELEPORT Y ARCHIVOS LOCALES
 -- ============================================================================
 local function asegurarAutoEjecucion()
     local loaderCode = string.format('loadstring(game:HttpGet(%q))()', CONFIG.UrlScript)
@@ -189,7 +289,7 @@ local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
 })
 
 -- ============================================================================
--- 3. RED DE BAJA LATENCIA (HILO DE SINCRONIZACIÓN PARALELO)
+-- 4. RED DE BAJA LATENCIA (HILO DE SINCRONIZACIÓN PARALELO)
 -- ============================================================================
 local fnRequest = request
     or http_request
@@ -261,7 +361,7 @@ local function procesarComandosControl()
     if not cuerpo or cuerpo == "" then return end
 
     if uiLabels.titulo then
-        uiLabels.titulo.Text = "SAE ULTRA BOT [" .. stats.botId .. "] | CONECTADO EN VIVO"
+        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | EN VIVO"
     end
 
     local huboCambio = false
@@ -301,7 +401,6 @@ local function procesarComandosControl()
     end
 end
 
--- Hilo paralelo dedicado: mantiene estadoActual actualizado en 0ms para el escáner
 task.spawn(function()
     while ejecucionActiva do
         procesarComandosControl()
@@ -321,7 +420,7 @@ local function notificarPresenciaWeb(evento)
 end
 
 -- ============================================================================
--- 4. ESCANEO ULTRARRÁPIDO DE PETS Y PRECIOS (SINGLE-PASS)
+-- 5. ESCANEO ULTRARRÁPIDO DE PETS Y PRECIOS
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
@@ -362,7 +461,6 @@ local function extraerPrecioDeTexto(texto)
     local limpio = string.gsub(texto, "\n", " ")
     local lower = string.lower(limpio)
 
-    -- Descartar generación por segundo ($100/s, 50K/sec)
     if string.find(lower, "/s", 1, true) or string.find(lower, "sec", 1, true) then
         return nil
     end
@@ -383,7 +481,6 @@ local function extraerPrecioDeTexto(texto)
 end
 
 local function extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
-    -- 1. Prioridad máxima: BillboardGui / SurfaceGui hermano (donde vive el texto del huevo)
     if guiPadre then
         for _, desc in ipairs(guiPadre:GetDescendants()) do
             if desc:IsA("TextLabel") then
@@ -393,7 +490,6 @@ local function extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
         end
     end
 
-    -- 2. Atributos directos en el modelo o pieza (O(1) instantáneo)
     if modeloPadre then
         for attr, val in pairs(modeloPadre:GetAttributes()) do
             if esAtributoPrecio(attr) and val ~= nil then
@@ -410,7 +506,6 @@ local function extraerPrecioInstantaneo(obj, guiPadre, modeloPadre)
         end
     end
 
-    -- 3. Descendientes del modelo (ValueBase o TextLabels)
     if modeloPadre then
         for _, desc in ipairs(modeloPadre:GetDescendants()) do
             if desc:IsA("ValueBase") and esAtributoPrecio(desc.Name) then
@@ -523,12 +618,10 @@ local function escanearMapaInstantaneo(orden)
         })
     end
 
-    -- Pasada 1: Escaneo inmediato de todo lo que ya existe en el mapa (< 15 ms)
     for _, obj in ipairs(workspace:GetDescendants()) do
         evaluar(obj)
     end
 
-    -- Pasada 2: Solo si aún no apareció nada, escuchar brevemente objetos que estén cargando
     if #encontrados == 0 then
         local conexion = workspace.DescendantAdded:Connect(evaluar)
         local inicio = os.clock()
@@ -542,7 +635,7 @@ local function escanearMapaInstantaneo(orden)
 end
 
 -- ============================================================================
--- 5. SERVER HOPPER CON PRE-CARGA DE CACHÉ EN SEGUNDO PLANO
+-- 6. SERVER HOPPER CON PRE-CARGA DE CACHÉ
 -- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
 visitados[game.JobId] = true
@@ -568,9 +661,7 @@ local function rellenarCacheServidores()
         end
 
         local cuerpo = obtenerTextoHttp(url, false)
-        if not cuerpo then
-            break
-        end
+        if not cuerpo then break end
 
         local okDecode, datos = pcall(function()
             return HttpService:JSONDecode(cuerpo)
@@ -623,7 +714,6 @@ local function obtenerSiguienteServidorInstantaneo()
         local elegido = table.remove(disponibles, idx)
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = cache.timestamp, lista = disponibles })
 
-        -- Pre-cargar más servidores en segundo plano si quedan pocos
         if #disponibles < 6 then
             task.spawn(rellenarCacheServidores)
         end
@@ -703,13 +793,12 @@ TeleportService.TeleportInitFailed:Connect(function(jugador)
 end)
 
 -- ============================================================================
--- 6. EJECUCIÓN PRINCIPAL SIN ESPERAS BLOQUEANTES
+-- 7. BUCLE PRINCIPAL
 -- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
-desactivar3D()
 notificarPresenciaWeb("bot_connect")
 
 while ejecucionActiva do
@@ -721,7 +810,7 @@ while ejecucionActiva do
         guardarJsonLocal(ARCHIVO_STATS, stats)
 
         actualizarHUD(
-            "Estado: INICIAR - Escaneando precios...",
+            "Estado: INICIAR - Escaneando...",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. (stats.encontrados or 0)
         )
@@ -733,12 +822,11 @@ while ejecucionActiva do
             guardarJsonLocal(ARCHIVO_STATS, stats)
 
             actualizarHUD(
-                "Estado: ¡ENCONTRADO (" .. resultados[1].precio .. ")! Enviando...",
+                "Estado: ¡HALLAZGO (" .. resultados[1].precio .. ")!",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. stats.encontrados
             )
 
-            -- Envío instantáneo con link directo y comando Teleport in-game
             enviarJsonAsync(URL_DATOS, {
                 type = "hallazgo",
                 botId = stats.botId,
@@ -763,8 +851,8 @@ while ejecucionActiva do
         end
     else
         actualizarHUD(
-            "Estado: DETENIDO (Pulsa INICIAR en index.html)",
-            "Objetivo listo: " .. etiquetaObjetivo,
+            "Estado: DETENIDO (Pulsa INICIAR en web)",
+            "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. (stats.escaneados or 0)
         )
         task.wait(0.5)
