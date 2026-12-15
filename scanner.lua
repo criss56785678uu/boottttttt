@@ -1,8 +1,6 @@
 -- ============================================================================
--- SAE BOT SCANNER & SERVER HOPPER (COMPATIBLE CON GETHUI Y TODOS LOS EJECUTORES)
+-- SAE BOT SCANNER (OPTIMIZADO PARA ANDROID / EMULADOR Y PC)
 -- ============================================================================
-
-print("[SAE] Iniciando script...")
 
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
@@ -11,13 +9,10 @@ local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
 
-local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-local PlaceId = game.PlaceId
-
 local CONFIG = {
-    Canal = "sae-huevos-privado-94821", -- Debe ser igual al de index.html
-    UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/refs/heads/main/scanner.lua",
-    TiempoEscaneo = 1.4,
+    Canal = "sae-huevos-privado-94821", -- Debe coincidir con CANAL en index.html
+    UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
+    TiempoEscaneo = 1.5,
     IntervaloSync = 0.8,
     MaxHistorial = 150,
     MaxPaginasAPI = 4,
@@ -32,36 +27,12 @@ local ARCHIVO_SERVIDORES = "sae_servers_cache.json"
 local ARCHIVO_ESTADO = "sae_estado_local.json"
 local ARCHIVO_STATS = "sae_stats.json"
 
+local PlaceId = game.PlaceId
 local saltando = false
-local conectadoConWeb = false
 
--- ============================================================================
--- 1. QUITAR RENDERIZADO 3D Y CREAR PANTALLA BLANCA (GETHUI / COREGUI / PLAYERGUI)
--- ============================================================================
-local function desactivar3D()
-    pcall(function()
-        RunService:Set3dRenderingEnabled(false)
-    end)
-    if type(set3drendering) == "function" then
-        pcall(set3drendering, false)
-    end
-    pcall(function()
-        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-        Lighting.GlobalShadows = false
-        Lighting.FogEnd = 0
-    end)
-end
-
-desactivar3D()
-
+-- 1. PANTALLA BLANCA INMEDIATA (ANTES DE CUALQUIER PETICIÓN)
 local uiLabels = {}
 local function crearPantallaBlanca()
-    local viejo = (type(gethui) == "function" and gethui():FindFirstChild("SAE_PantallaBlanca"))
-        or CoreGui:FindFirstChild("SAE_PantallaBlanca")
-    if viejo then
-        pcall(function() viejo:Destroy() end)
-    end
-
     local gui = Instance.new("ScreenGui")
     gui.Name = "SAE_PantallaBlanca"
     gui.IgnoreGuiInset = true
@@ -77,8 +48,8 @@ local function crearPantallaBlanca()
     fondo.Parent = gui
 
     local contenedor = Instance.new("Frame")
-    contenedor.Size = UDim2.new(1, -60, 0, 180)
-    contenedor.Position = UDim2.new(0, 30, 0.5, -90)
+    contenedor.Size = UDim2.new(1, -40, 0, 170)
+    contenedor.Position = UDim2.new(0, 20, 0.5, -85)
     contenedor.BackgroundTransparency = 1
     contenedor.ZIndex = 999995
     contenedor.Parent = fondo
@@ -103,10 +74,10 @@ local function crearPantallaBlanca()
         return lbl
     end
 
-    uiLabels.titulo = crearLinea(18, Color3.fromRGB(15, 15, 15), "SAE BOT ACTIVO | CONECTANDO CON INDEX.HTML...")
-    uiLabels.estado = crearLinea(15, Color3.fromRGB(16, 140, 95), "Estado: Esperando orden INICIAR desde la pagina web...")
-    uiLabels.objetivo = crearLinea(14, Color3.fromRGB(70, 70, 85), "Objetivo: Mundo 1 > Angels & Demons > Todas")
-    uiLabels.metricas = crearLinea(13, Color3.fromRGB(120, 120, 130), "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: 0")
+    uiLabels.titulo = crearLinea(17, Color3.fromRGB(15, 15, 15), "SAE BOT INICIADO | CONECTANDO CON INDEX.HTML...")
+    uiLabels.estado = crearLinea(14, Color3.fromRGB(16, 140, 95), "Estado: Verificando orden de la web...")
+    uiLabels.objetivo = crearLinea(13, Color3.fromRGB(70, 70, 85), "Objetivo: Mundo 1 - Angels & Demons")
+    uiLabels.metricas = crearLinea(12, Color3.fromRGB(120, 120, 130), "Server: " .. string.sub(game.JobId, 1, 8))
 
     local montado = false
     if type(gethui) == "function" then
@@ -115,15 +86,33 @@ local function crearPantallaBlanca()
     if not montado then
         montado = pcall(function() gui.Parent = CoreGui end)
     end
-    if not montado and LocalPlayer then
-        local pg = LocalPlayer:WaitForChild("PlayerGui", 10)
-        if pg then
-            gui.Parent = pg
-        end
+    if not montado then
+        task.spawn(function()
+            local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
+            local pg = plr:WaitForChild("PlayerGui", 10)
+            if pg then gui.Parent = pg end
+        end)
     end
 end
 
 crearPantallaBlanca()
+
+-- 2. DESACTIVAR RENDERIZADO 3D Y BAJAR GRÁFICOS AL MÍNIMO
+local function desactivar3D()
+    pcall(function()
+        RunService:Set3dRenderingEnabled(false)
+    end)
+    if type(set3drendering) == "function" then
+        pcall(set3drendering, false)
+    end
+    pcall(function()
+        settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+        Lighting.GlobalShadows = false
+        Lighting.FogEnd = 0
+    end)
+end
+
+desactivar3D()
 
 local function actualizarHUD(estado, objetivo, metricas)
     if estado and uiLabels.estado then uiLabels.estado.Text = estado end
@@ -131,9 +120,31 @@ local function actualizarHUD(estado, objetivo, metricas)
     if metricas and uiLabels.metricas then uiLabels.metricas.Text = metricas end
 end
 
--- ============================================================================
--- 2. ARCHIVOS LOCALES Y RED COMPATIBLE CON TODOS LOS EJECUTORES
--- ============================================================================
+-- 3. AUTO-EJECUCIÓN EN ANDROID/EMULADOR (AUTOEXEC + QUEUE_ON_TELEPORT)
+local function asegurarAutoEjecucion()
+    local loaderCode = string.format('loadstring(game:HttpGet(%q))()', CONFIG.UrlScript)
+
+    if type(writefile) == "function" then
+        pcall(function()
+            if type(isfolder) == "function" and not isfolder("autoexec") and type(makefolder) == "function" then
+                makefolder("autoexec")
+            end
+            writefile("autoexec/sae_autoboot.lua", loaderCode)
+        end)
+    end
+
+    local queueTeleport = queue_on_teleport
+        or (type(syn) == "table" and syn.queue_on_teleport)
+        or (type(fluxus) == "table" and fluxus.queue_on_teleport)
+
+    if type(queueTeleport) == "function" then
+        pcall(queueTeleport, loaderCode)
+    end
+end
+
+asegurarAutoEjecucion()
+
+-- 4. UTILIDADES DE ARCHIVOS Y RED
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
         local ok, contenido = pcall(readfile, archivo)
@@ -167,7 +178,7 @@ if not stats.botId then
 end
 
 local estadoGuardado = leerJsonLocal(ARCHIVO_ESTADO, {
-    action = "stop",
+    action = "start",
     mundo = "Mundo 1",
     zona = "Angels & Demons",
     pet = "ALL",
@@ -185,7 +196,7 @@ local function hacerPeticion(opciones)
     if type(fnRequest) == "function" then
         return pcall(fnRequest, opciones)
     end
-    return false, "Sin funcion HTTP en el ejecutor"
+    return false, "Sin funcion HTTP"
 end
 
 local function urlSinCache(url)
@@ -199,10 +210,7 @@ local function obtenerTextoHttp(url, evitarCache)
     local okReq, resReq = hacerPeticion({
         Url = destino,
         Method = "GET",
-        Headers = {
-            ["Cache-Control"] = "no-cache, no-store",
-            ["Pragma"] = "no-cache"
-        }
+        Headers = { ["Cache-Control"] = "no-cache" }
     })
     if okReq and type(resReq) == "table" and resReq.StatusCode == 200 and resReq.Body then
         return resReq.Body
@@ -227,23 +235,17 @@ local function enviarJsonAsync(url, datosTabla, callback)
             Headers = { ["Content-Type"] = "text/plain; charset=utf-8" },
             Body = payload
         })
-
         local exito = ok and (type(res) ~= "table" or res.StatusCode == 200)
         if not exito then
             exito = pcall(function()
                 HttpService:PostAsync(url, payload, Enum.HttpContentType.TextPlain)
             end)
         end
-
-        if callback then
-            callback(exito)
-        end
+        if callback then callback(exito) end
     end)
 end
 
--- ============================================================================
--- 3. SINCRONIZACIÓN CON INDEX.HTML
--- ============================================================================
+-- 5. SINCRONIZACIÓN CON INDEX.HTML
 local function notificarPresenciaWeb(evento)
     enviarJsonAsync(URL_DATOS, {
         type = evento or "bot_connect",
@@ -253,11 +255,8 @@ local function notificarPresenciaWeb(evento)
         escaneados = stats.escaneados,
         hora = os.date("%H:%M:%S")
     }, function(exito)
-        if exito then
-            conectadoConWeb = true
-            if uiLabels.titulo then
-                uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO CON INDEX.HTML"
-            end
+        if exito and uiLabels.titulo then
+            uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO EN VIVO"
         end
     end)
 end
@@ -268,9 +267,8 @@ local function sincronizarOrdenWeb()
         return estadoGuardado
     end
 
-    conectadoConWeb = true
     if uiLabels.titulo then
-        uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO CON INDEX.HTML"
+        uiLabels.titulo.Text = "SAE BOT [" .. stats.botId .. "] | CONECTADO EN VIVO"
     end
 
     local huboCambio = false
@@ -312,9 +310,7 @@ local function sincronizarOrdenWeb()
     return estadoGuardado
 end
 
--- ============================================================================
--- 4. EXTRACCIÓN DE PRECIOS Y ESCANEO DE HUEVOS
--- ============================================================================
+-- 6. EXTRACCIÓN DE PRECIOS Y ESCANEO
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
     qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24
@@ -331,19 +327,12 @@ end
 local function formatearNumeroPrecio(val)
     local num = tonumber(val)
     if not num then return tostring(val) end
-    if num >= 1e15 then
-        return (string.format("$%.2fQa", num / 1e15):gsub("%.00Qa", "Qa"))
-    elseif num >= 1e12 then
-        return (string.format("$%.2fT", num / 1e12):gsub("%.00T", "T"))
-    elseif num >= 1e9 then
-        return (string.format("$%.2fB", num / 1e9):gsub("%.00B", "B"))
-    elseif num >= 1e6 then
-        return (string.format("$%.2fM", num / 1e6):gsub("%.00M", "M"))
-    elseif num >= 1e3 then
-        return (string.format("$%.1fK", num / 1e3):gsub("%.0K", "K"))
-    else
-        return "$" .. tostring(math.floor(num))
-    end
+    if num >= 1e15 then return (string.format("$%.2fQa", num / 1e15):gsub("%.00Qa", "Qa"))
+    elseif num >= 1e12 then return (string.format("$%.2fT", num / 1e12):gsub("%.00T", "T"))
+    elseif num >= 1e9 then return (string.format("$%.2fB", num / 1e9):gsub("%.00B", "B"))
+    elseif num >= 1e6 then return (string.format("$%.2fM", num / 1e6):gsub("%.00M", "M"))
+    elseif num >= 1e3 then return (string.format("$%.1fK", num / 1e3):gsub("%.0K", "K"))
+    else return "$" .. tostring(math.floor(num)) end
 end
 
 local function esNombreDePrecio(nombre)
@@ -351,35 +340,27 @@ local function esNombreDePrecio(nombre)
     if string.find(n, "sec", 1, true) or string.find(n, "mps", 1, true) or string.find(n, "income", 1, true) then
         return false
     end
-    return string.find(n, "price", 1, true)
-        or string.find(n, "cost", 1, true)
-        or string.find(n, "value", 1, true)
-        or string.find(n, "worth", 1, true)
-        or string.find(n, "precio", 1, true)
-        or string.find(n, "cash", 1, true)
-        or string.find(n, "money", 1, true)
+    return string.find(n, "price", 1, true) or string.find(n, "cost", 1, true)
+        or string.find(n, "value", 1, true) or string.find(n, "worth", 1, true)
+        or string.find(n, "precio", 1, true) or string.find(n, "cash", 1, true)
 end
 
 local function extraerTextoPrecio(texto)
     local limpio = tostring(texto):gsub("\n", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
     local lower = string.lower(limpio)
-
     if string.find(lower, "/s", 1, true) or string.find(lower, "per sec", 1, true) then
         return nil
     end
-
     local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
     if conDolar then
-        local limpioPrecio = conDolar:gsub("%s+", "")
-        return limpioPrecio, textoANumero(limpioPrecio)
+        local p = conDolar:gsub("%s+", "")
+        return p, textoANumero(p)
     end
-
     local soloNumero = string.match(limpio, "^([%d%.,]+%s*[kKmMbBtTqQaAiIxXpP]+)$")
     if soloNumero then
-        local limpioPrecio = "$" .. soloNumero:gsub("%s+", "")
-        return limpioPrecio, textoANumero(limpioPrecio)
+        local p = "$" .. soloNumero:gsub("%s+", "")
+        return p, textoANumero(p)
     end
-
     return nil
 end
 
@@ -540,18 +521,14 @@ local function escanearMapaRapido(orden)
     return encontrados
 end
 
--- ============================================================================
--- 5. SERVER HOPPER CON CACHÉ LOCAL Y RE-EJECUCIÓN AUTOMÁTICA
--- ============================================================================
+-- 7. SERVER HOPPER CON CACHÉ LOCAL
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
 visitados[game.JobId] = true
 guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
 local function limpiarHistorial()
     local total = 0
-    for _ in pairs(visitados) do
-        total += 1
-    end
+    for _ in pairs(visitados) do total += 1 end
     if total > CONFIG.MaxHistorial then
         visitados = { [game.JobId] = true }
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
@@ -575,7 +552,7 @@ local function obtenerSiguienteServidorRapido()
         local idx = math.random(1, #disponibles)
         local elegido = table.remove(disponibles, idx)
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = cache.timestamp, lista = disponibles })
-        return elegido, #disponibles
+        return elegido
     end
 
     local nuevos = {}
@@ -623,46 +600,36 @@ local function obtenerSiguienteServidorRapido()
         local idx = math.random(1, #nuevos)
         local elegido = table.remove(nuevos, idx)
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = os.time(), lista = nuevos })
-        return elegido, #nuevos
+        return elegido
     end
 
-    return nil, 0
-end
-
-local function prepararReejecucion()
-    local queueTeleport = queue_on_teleport
-        or (type(syn) == "table" and syn.queue_on_teleport)
-        or (type(fluxus) == "table" and fluxus.queue_on_teleport)
-
-    if type(queueTeleport) == "function" then
-        local cmd = string.format('loadstring(game:HttpGet(%q))()', CONFIG.UrlScript)
-        pcall(queueTeleport, cmd)
-    end
+    return nil
 end
 
 local function serverHopUltraRapido(textoObjetivo)
     if saltando then return end
     saltando = true
 
+    local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
     limpiarHistorial()
-    local elegido, restantesCache = obtenerSiguienteServidorRapido()
+    local elegido = obtenerSiguienteServidorRapido()
 
     if not elegido then
         visitados = { [game.JobId] = true }
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
-        elegido, restantesCache = obtenerSiguienteServidorRapido()
+        elegido = obtenerSiguienteServidorRapido()
     end
 
-    prepararReejecucion()
+    asegurarAutoEjecucion()
 
     if elegido then
         visitados[elegido] = true
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
         actualizarHUD(
-            "Estado: INICIAR -> Saltando a " .. string.sub(elegido, 1, 8) .. "...",
+            "Estado: INICIAR - Saltando a " .. string.sub(elegido, 1, 8) .. "...",
             "Objetivo: " .. textoObjetivo,
-            "Server actual: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Cola caché: " .. restantesCache
+            "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados
         )
 
         local okTp = pcall(function()
@@ -676,11 +643,7 @@ local function serverHopUltraRapido(textoObjetivo)
             return
         end
     else
-        actualizarHUD(
-            "Estado: INICIAR -> Saltando a servidor aleatorio...",
-            "Objetivo: " .. textoObjetivo,
-            nil
-        )
+        actualizarHUD("Estado: INICIAR - Saltando de server...", "Objetivo: " .. textoObjetivo, nil)
         pcall(function()
             TeleportService:Teleport(PlaceId, LocalPlayer)
         end)
@@ -695,18 +658,16 @@ local function serverHopUltraRapido(textoObjetivo)
 end
 
 TeleportService.TeleportInitFailed:Connect(function(jugador)
-    if jugador == LocalPlayer then
+    if jugador == Players.LocalPlayer then
         saltando = false
         task.wait(0.3)
         if estadoGuardado.action == "start" then
-            serverHopUltraRapido(estadoGuardado.zona .. " > " .. estadoGuardado.pet)
+            serverHopUltraRapido(estadoGuardado.zona .. " - " .. estadoGuardado.pet)
         end
     end
 end)
 
--- ============================================================================
--- 6. BUCLE PRINCIPAL DE EJECUCIÓN
--- ============================================================================
+-- 8. BUCLE PRINCIPAL
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
@@ -717,14 +678,14 @@ notificarPresenciaWeb("bot_connect")
 while true do
     local orden = sincronizarOrdenWeb()
     local nombrePet = orden.pet == "ALL" and ("Todas (" .. #orden.keywords .. ")") or orden.pet
-    local etiquetaObjetivo = orden.mundo .. " > " .. orden.zona .. " > " .. nombrePet
+    local etiquetaObjetivo = orden.mundo .. " - " .. orden.zona .. " - " .. nombrePet
 
     if orden.action == "start" then
         stats.escaneados = (stats.escaneados or 0) + 1
         guardarJsonLocal(ARCHIVO_STATS, stats)
 
         actualizarHUD(
-            "Estado: INICIAR -> Escaneando mapa...",
+            "Estado: INICIAR - Escaneando mapa...",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. (stats.encontrados or 0)
         )
@@ -736,7 +697,7 @@ while true do
             guardarJsonLocal(ARCHIVO_STATS, stats)
 
             actualizarHUD(
-                "Estado: ¡HUEVO ENCONTRADO (" .. resultados[1].precio .. ")! Enviando...",
+                "Estado: HUEVO ENCONTRADO (" .. resultados[1].precio .. ")! Enviando...",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. stats.encontrados
             )
