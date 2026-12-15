@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER v6 (ACK INSTANTÁNEO + TELEPORT STATE + E2E TEST)
+-- SAE ULTRA-FAST SCANNER v7 (ANTI-429 SMART PING + RETRY GARANTIZADO)
 -- ============================================================================
 
 local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
@@ -20,7 +20,7 @@ local CONFIG = {
     UrlScript = "https://raw.githubusercontent.com/criss56785678uu/boottttttt/main/scanner.lua",
     TiempoEsperaSpawn = 0.7,
     IntervaloSyncBg = 1.8,
-    IntervaloHeartbeatSeg = 9,
+    IntervaloHeartbeatSeg = 11,
     ExpiracionServidorSeg = 600,
     MaxPaginasAPI = 4,
     CacheServidoresSeg = 120
@@ -29,10 +29,10 @@ local CONFIG = {
 local URL_DATOS = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados_v6.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache_v6.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v6.json"
-local ARCHIVO_STATS = "sae_stats_v6.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v7.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v7.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v7.json"
+local ARCHIVO_STATS = "sae_stats_v7.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
@@ -137,7 +137,7 @@ local function crearMiniHUD()
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
         titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT v6 | CONECTANDO..."
+        titulo.Text = "SAE BOT v7 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
@@ -285,12 +285,14 @@ local sufijoCuenta = localPlrInit and tostring(math.abs(localPlrInit.UserId) % 1
 local stats = leerJsonLocal(ARCHIVO_STATS, {
     botId = (bootPrevio and bootPrevio.botId) or ("bot-" .. sufijoCuenta .. "-" .. tostring(math.random(10, 99))),
     escaneados = (bootPrevio and tonumber(bootPrevio.escaneados)) or 0,
-    encontrados = (bootPrevio and tonumber(bootPrevio.encontrados)) or 0
+    encontrados = (bootPrevio and tonumber(bootPrevio.encontrados)) or 0,
+    ultimoPingGlobal = (bootPrevio and tonumber(bootPrevio.ultimoPingGlobal)) or 0
 })
 if bootPrevio then
     if bootPrevio.botId then stats.botId = bootPrevio.botId end
     stats.escaneados = math.max(stats.escaneados or 0, tonumber(bootPrevio.escaneados) or 0)
     stats.encontrados = math.max(stats.encontrados or 0, tonumber(bootPrevio.encontrados) or 0)
+    stats.ultimoPingGlobal = math.max(stats.ultimoPingGlobal or 0, tonumber(bootPrevio.ultimoPingGlobal) or 0)
 end
 
 local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
@@ -306,7 +308,6 @@ local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
 estadoActual.action = estadoActual.action or "start"
 estadoActual.ultimoTsControl = tonumber(estadoActual.ultimoTsControl) or 0
 
--- Validar que el cursor temporal no esté corrupto ni expirado (>12h)
 local ahoraEpoch = os.time()
 if estadoActual.ultimoTsControl > (ahoraEpoch + 120) or (ahoraEpoch - estadoActual.ultimoTsControl) > 43200 then
     estadoActual.ultimoTsControl = 0
@@ -336,6 +337,7 @@ local function asegurarAutoEjecucion()
         botId = stats.botId,
         escaneados = stats.escaneados or 0,
         encontrados = stats.encontrados or 0,
+        ultimoPingGlobal = stats.ultimoPingGlobal or 0,
         action = estadoActual.action or "start",
         mundo = estadoActual.mundo,
         zona = estadoActual.zona,
@@ -371,23 +373,27 @@ end
 asegurarAutoEjecucion()
 
 -- ============================================================================
--- 4. CAPA DE RED BLINDADA + ACK DE ÓRDENES + AUTODIAGNÓSTICO
+-- 4. CAPA DE RED BLINDADA + SMART PING + ACK DE ÓRDENES
 -- ============================================================================
-local fnRequest = request
-    or http_request
-    or (type(http) == "table" and http.request)
-    or (type(syn) == "table" and syn.request)
-    or (type(fluxus) == "table" and fluxus.request)
+local listaFuncionesRequest = {}
+if type(request) == "function" then table.insert(listaFuncionesRequest, request) end
+if type(http_request) == "function" then table.insert(listaFuncionesRequest, http_request) end
+if type(http) == "table" and type(http.request) == "function" then table.insert(listaFuncionesRequest, http.request) end
+if type(syn) == "table" and type(syn.request) == "function" then table.insert(listaFuncionesRequest, syn.request) end
+if type(fluxus) == "table" and type(fluxus.request) == "function" then table.insert(listaFuncionesRequest, fluxus.request) end
 
-if fnRequest ~= nil then
+if #listaFuncionesRequest > 0 then
     metodoHttpDetectado = "request()"
 elseif type(game.HttpGet) == "function" then
     metodoHttpDetectado = "HttpGet()"
 end
 
 local function llamarRequest(opciones)
-    if fnRequest ~= nil then
-        return pcall(fnRequest, opciones)
+    for _, fn in ipairs(listaFuncionesRequest) do
+        local ok, res = pcall(fn, opciones)
+        if ok and type(res) == "table" then
+            return true, res
+        end
     end
     return false, "Sin request()"
 end
@@ -462,6 +468,9 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
                 return true, math.floor((os.clock() - inicio) * 1000)
             end
             ultimoErrorHttp = "POST_" .. tostring(code)
+            if code == 429 then
+                task.wait(1.5)
+            end
         else
             ultimoErrorHttp = "POST_ERR"
         end
@@ -497,6 +506,9 @@ end
 local ejecutarAutodiagnosticoInterno
 
 local function notificarPresenciaWeb(evento, extra)
+    stats.ultimoPingGlobal = os.time()
+    guardarJsonLocal(ARCHIVO_STATS, stats)
+
     local datos = {
         type = evento or "bot_connect",
         botId = stats.botId,
@@ -648,12 +660,14 @@ local function procesarComandosControl()
 end
 
 task.spawn(function()
-    notificarPresenciaWeb("bot_connect")
-    local ultimoPing = os.clock()
+    -- Solo envía bot_connect si han pasado >=10s desde el último ping global (evita HTTP 429 en teleports rápidos)
+    if (os.time() - (stats.ultimoPingGlobal or 0)) >= 10 then
+        notificarPresenciaWeb("bot_connect")
+    end
+
     while ejecucionActiva do
         procesarComandosControl()
-        if (os.clock() - ultimoPing) >= CONFIG.IntervaloHeartbeatSeg then
-            ultimoPing = os.clock()
+        if (os.time() - (stats.ultimoPingGlobal or 0)) >= CONFIG.IntervaloHeartbeatSeg then
             notificarPresenciaWeb("bot_heartbeat")
         end
         task.wait(CONFIG.IntervaloSyncBg)
@@ -1214,6 +1228,7 @@ while ejecucionActiva do
 
             if #resultados > 0 then
                 stats.encontrados = (stats.encontrados or 0) + #resultados
+                stats.ultimoPingGlobal = os.time()
                 guardarJsonLocal(ARCHIVO_STATS, stats)
 
                 actualizarHUD(
