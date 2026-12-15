@@ -1,22 +1,23 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER v11 (DETECCIÓN ESTRICTA + PRECIOS EXACTOS SIN RUIDO)
+-- SAE SILENT SCANNER v13 (ANTI-DETECT + ZERO-REPEAT SERVER HOP)
 -- ============================================================================
 
-local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
-if type(envGlobal.SAE_DETENER_INSTANCIA) == "function" then
-    pcall(envGlobal.SAE_DETENER_INSTANCIA)
-    task.wait(0.15)
+local getEnvFn = type(getgenv) == "function" and getgenv or nil
+local envLocal = getEnvFn and getEnvFn() or {}
+
+if type(envLocal.__sae_stop_v13) == "function" then
+    pcall(envLocal.__sae_stop_v13)
+    task.wait(0.2)
 end
 
-local HttpService = game:GetService("HttpService")
-local TeleportService = game:GetService("TeleportService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local ReplicatedFirst = game:GetService("ReplicatedFirst")
-local RunService = game:GetService("RunService")
-local Lighting = game:GetService("Lighting")
-local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local VirtualUser = game:GetService("VirtualUser")
+local refClone = type(cloneref) == "function" and cloneref or function(obj) return obj end
+
+local HttpService = refClone(game:GetService("HttpService"))
+local TeleportService = refClone(game:GetService("TeleportService"))
+local ReplicatedStorage = refClone(game:GetService("ReplicatedStorage"))
+local Players = refClone(game:GetService("Players"))
+local UserInputService = refClone(game:GetService("UserInputService"))
+local CoreGui = refClone(game:GetService("CoreGui"))
 
 local CONFIG = {
     Canal = "sae-huevos-privado-94821",
@@ -25,13 +26,16 @@ local CONFIG = {
         "http://10.0.2.2:8765",
         "http://127.0.0.1:8765"
     },
-    TiempoEsperaSpawn = 0.75,
-    IntervaloSyncLocal = 0.75,
-    IntervaloSyncCloud = 2.0,
-    IntervaloHeartbeatSeg = 8,
-    ExpiracionServidorSeg = 600,
-    MaxPaginasAPI = 4,
-    CacheServidoresSeg = 120
+    EsperaMinimaNatural = 1.8,
+    EsperaMaximaNatural = 3.0,
+    TiempoEsperaSpawn = 0.85,
+    IntervaloSyncLocal = 1.0,
+    IntervaloSyncCloud = 2.5,
+    IntervaloHeartbeatSeg = 10,
+    ExpiracionServidorSeg = 86400,
+    MaxHistorialServidores = 5000,
+    MaxPaginasAPI = 8,
+    CacheServidoresSeg = 180
 }
 
 local CATALOGO_DEFECTO = {
@@ -51,20 +55,20 @@ local CATALOGO_DEFECTO = {
 local URL_DATOS_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados_v11.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache_v11.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v11.json"
-local ARCHIVO_STATS = "sae_stats_v11.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v12.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v12.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v12.json"
+local ARCHIVO_STATS = "sae_stats_v12.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
 local ejecucionActiva = true
-local render3DActivo = false
 local idsOrdenesVistas = {}
 local listaOrdenesVistas = {}
 local bridgeLocalUrl = nil
 local ultimoCmdSeqBridge = 0
 local conexionesActivas = {}
+local ordenAscendenteAPI = false
 
 math.randomseed(os.time() + math.floor(os.clock() * 10000))
 
@@ -75,7 +79,7 @@ local function registrarConexion(conn)
     return conn
 end
 
-envGlobal.SAE_DETENER_INSTANCIA = function()
+envLocal.__sae_stop_v13 = function()
     ejecucionActiva = false
     for _, conn in ipairs(conexionesActivas) do
         pcall(function() conn:Disconnect() end)
@@ -83,37 +87,16 @@ envGlobal.SAE_DETENER_INSTANCIA = function()
     conexionesActivas = {}
 end
 
--- ============================================================================
--- 1. CONTROL 3D Y ANTI-AFK
--- ============================================================================
-local function aplicarEstado3D(activo)
-    render3DActivo = activo
-    pcall(function() RunService:Set3dRenderingEnabled(activo) end)
-    if type(set3drendering) == "function" then
-        pcall(set3drendering, activo)
-    end
-    if not activo then
-        pcall(function()
-            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-            Lighting.GlobalShadows = false
-        end)
-    end
+local function esperaNatural()
+    local ms = math.random(
+        math.floor(CONFIG.EsperaMinimaNatural * 1000),
+        math.floor(CONFIG.EsperaMaximaNatural * 1000)
+    )
+    task.wait(ms / 1000)
 end
 
-aplicarEstado3D(false)
-
-task.spawn(function()
-    local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
-    registrarConexion(plr.Idled:Connect(function()
-        pcall(function()
-            VirtualUser:CaptureController()
-            VirtualUser:ClickButton2(Vector2.new())
-        end)
-    end))
-end)
-
 -- ============================================================================
--- 2. PERSISTENCIA EN TELEPORT
+-- 1. PERSISTENCIA EN TELEPORT (SIN TOCAR _G)
 -- ============================================================================
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
@@ -139,9 +122,9 @@ local function guardarJsonLocal(archivo, tabla)
 end
 
 local bootPrevio = nil
-if type(envGlobal.SAE_BOOT_JSON) == "string" and envGlobal.SAE_BOOT_JSON ~= "" then
+if type(envLocal.__sae_boot_v13) == "string" and envLocal.__sae_boot_v13 ~= "" then
     local okB, parsedB = pcall(function()
-        return HttpService:JSONDecode(envGlobal.SAE_BOOT_JSON)
+        return HttpService:JSONDecode(envLocal.__sae_boot_v13)
     end)
     if okB and type(parsedB) == "table" then
         bootPrevio = parsedB
@@ -166,9 +149,9 @@ end
 local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     action = (bootPrevio and bootPrevio.action) or "start",
     mundo = (bootPrevio and bootPrevio.mundo) or "Mundo 1",
-    zona = (bootPrevio and bootPrevio.zona) or "Angels & Demons",
-    pet = (bootPrevio and bootPrevio.pet) or "ALL",
-    keywords = (bootPrevio and bootPrevio.keywords) or { "pegasus", "skeleton horse", "archangel", "world burner" },
+    zona = (bootPrevio and bootPrevio.zona) or "Alien Planet",
+    pet = (bootPrevio and bootPrevio.pet) or "Aurora Stag",
+    keywords = (bootPrevio and bootPrevio.keywords) or { "aurora stag" },
     minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
     ultimoTsControl = 0,
     idsVistos = {}
@@ -210,7 +193,7 @@ local function asegurarAutoEjecucion()
     })
 
     local loaderCode = string.format(
-        '((type(getgenv)=="function" and getgenv()) or _G).SAE_BOOT_JSON=%q;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
+        'if type(getgenv)=="function" then getgenv().__sae_boot_v13=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
         bootJson,
         CONFIG.UrlScript
     )
@@ -236,31 +219,45 @@ end
 asegurarAutoEjecucion()
 
 -- ============================================================================
--- 3. MINI-HUD FLOTANTE EN PLAYERGUI
+-- 2. MINI-HUD AISLADO EN gethui() (INVISIBLE PARA EL ANTICHEAT DE PlayerGui)
 -- ============================================================================
 local uiLabels = {}
+local contarVisitadosUnicos
+
+local function obtenerContenedorUISeguro()
+    if type(gethui) == "function" then
+        local ok, hui = pcall(gethui)
+        if ok and hui then
+            return hui
+        end
+    end
+    return CoreGui
+end
 
 local function crearMiniHUD()
     task.spawn(function()
-        local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
-        local pg = plr:WaitForChild("PlayerGui", 15)
-        if not pg or not ejecucionActiva then return end
+        local contenedor = obtenerContenedorUISeguro()
+        if not contenedor or not ejecucionActiva then return end
 
-        local viejo = pg:FindFirstChild("SAE_MiniHUD")
-        if viejo then pcall(function() viejo:Destroy() end) end
+        local nombreGui = "RobloxGuiOverlay_" .. tostring(math.random(10000, 99999))
+        for _, child in ipairs(contenedor:GetChildren()) do
+            if child:IsA("ScreenGui") and string.find(child.Name, "RobloxGuiOverlay_", 1, true) then
+                pcall(function() child:Destroy() end)
+            end
+        end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "SAE_MiniHUD"
+        gui.Name = nombreGui
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = false
         gui.DisplayOrder = 1
 
         local panel = Instance.new("Frame")
-        panel.Name = "Panel"
-        panel.Size = UDim2.new(0, 385, 0, 86)
-        panel.Position = UDim2.new(0.5, -192, 0, 4)
+        panel.Name = "MainFrame"
+        panel.Size = UDim2.new(0, 385, 0, 82)
+        panel.Position = UDim2.new(0.5, -192, 0, 6)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-        panel.BackgroundTransparency = 0.06
+        panel.BackgroundTransparency = 0.08
         panel.BorderSizePixel = 0
         panel.Active = true
         panel.Parent = gui
@@ -270,8 +267,8 @@ local function crearMiniHUD()
         corner.Parent = panel
 
         local stroke = Instance.new("UIStroke")
-        stroke.Color = Color3.fromRGB(59, 130, 246)
-        stroke.Thickness = 1.3
+        stroke.Color = Color3.fromRGB(16, 185, 129)
+        stroke.Thickness = 1.2
         stroke.Parent = panel
 
         local topBar = Instance.new("Frame")
@@ -285,20 +282,20 @@ local function crearMiniHUD()
         topCorner.Parent = topBar
 
         local titulo = Instance.new("TextLabel")
-        titulo.Size = UDim2.new(1, -155, 1, 0)
+        titulo.Size = UDim2.new(1, -90, 1, 0)
         titulo.Position = UDim2.new(0, 10, 0, 0)
         titulo.BackgroundTransparency = 1
         titulo.TextXAlignment = Enum.TextXAlignment.Left
         titulo.Font = Enum.Font.Code
         titulo.TextSize = 11
-        titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT v11 | CONECTANDO..."
+        titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
+        titulo.Text = "SAE SILENT v13 | CONECTANDO..."
         titulo.Parent = topBar
         uiLabels.titulo = titulo
 
         local btnRun = Instance.new("TextButton")
-        btnRun.Size = UDim2.new(0, 48, 0, 16)
-        btnRun.Position = UDim2.new(1, -142, 0.5, -8)
+        btnRun.Size = UDim2.new(0, 50, 0, 16)
+        btnRun.Position = UDim2.new(1, -80, 0.5, -8)
         btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
         btnRun.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnRun.Font = Enum.Font.Code
@@ -318,27 +315,6 @@ local function crearMiniHUD()
             asegurarAutoEjecucion()
             btnRun.Text = estadoActual.action == "start" and "ACTIVO" or "PAUSA"
             btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
-        end)
-
-        local btn3D = Instance.new("TextButton")
-        btn3D.Size = UDim2.new(0, 60, 0, 16)
-        btn3D.Position = UDim2.new(1, -90, 0.5, -8)
-        btn3D.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
-        btn3D.TextColor3 = Color3.fromRGB(252, 211, 77)
-        btn3D.Font = Enum.Font.Code
-        btn3D.TextSize = 10
-        btn3D.Text = "3D: OFF"
-        btn3D.BorderSizePixel = 0
-        btn3D.Parent = topBar
-
-        local btn3DCorner = Instance.new("UICorner")
-        btn3DCorner.CornerRadius = UDim.new(0, 5)
-        btn3DCorner.Parent = btn3D
-
-        btn3D.MouseButton1Click:Connect(function()
-            aplicarEstado3D(not render3DActivo)
-            btn3D.Text = render3DActivo and "3D: ON" or "3D: OFF"
-            btn3D.TextColor3 = render3DActivo and Color3.fromRGB(110, 231, 183) or Color3.fromRGB(252, 211, 77)
         end)
 
         local minimizado = false
@@ -378,14 +354,14 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Sincronizando...")
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Modo: Lectura pasiva sin hooks")
         uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. estadoActual.zona)
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 385, 0, 22) or UDim2.new(0, 385, 0, 86)
+            panel.Size = minimizado and UDim2.new(0, 385, 0, 22) or UDim2.new(0, 385, 0, 82)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
@@ -410,7 +386,9 @@ local function crearMiniHUD()
             end
         end))
 
-        gui.Parent = pg
+        pcall(function()
+            gui.Parent = contenedor
+        end)
     end)
 end
 
@@ -427,7 +405,7 @@ local function actualizarHUD(estado, objetivo, metricas)
 end
 
 -- ============================================================================
--- 4. CAPA DE RED HÍBRIDA
+-- 3. CAPA DE RED HÍBRIDA
 -- ============================================================================
 local listaFuncionesRequest = {}
 if type(request) == "function" then table.insert(listaFuncionesRequest, request) end
@@ -503,7 +481,7 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
         if okReq and type(resReq) == "table" then
             local exito = esRespuestaExitosa(resReq)
             if exito then
-                return true, math.floor((os.clock() - inicio) * 1000)
+                return true, math.floor((os.clock() - inicio) * 1000), (resReq.Body or resReq.body)
             end
         end
         if intento < intentos then
@@ -511,7 +489,7 @@ local function enviarJsonSync(url, datosTabla, maxIntentos)
         end
     end
 
-    return false, 0
+    return false, 0, nil
 end
 
 local function marcarEstadoRed(conectado, latenciaMs, detalle)
@@ -519,10 +497,10 @@ local function marcarEstadoRed(conectado, latenciaMs, detalle)
     if conectado then
         local sufijo = latenciaMs and (" (" .. tostring(latenciaMs) .. "ms)") or ""
         local via = bridgeLocalUrl and "BRIDGE" or "CLOUD"
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. via .. sufijo
+        uiLabels.titulo.Text = "SAE SILENT [" .. stats.botId .. "] | " .. via .. sufijo
         uiLabels.titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
     else
-        uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. (detalle or "BUSCANDO PUENTE...")
+        uiLabels.titulo.Text = "SAE SILENT [" .. stats.botId .. "] | " .. (detalle or "BUSCANDO PUENTE...")
         uiLabels.titulo.TextColor3 = Color3.fromRGB(252, 211, 77)
     end
 end
@@ -548,7 +526,7 @@ local function descubrirPuenteLocal()
     return nil
 end
 
-local ejecutarAutodiagnosticoInterno
+local reiniciarHistorialLocal
 
 local function enviarPaqueteHibrido(datosTabla, maxIntentos)
     local intentos = maxIntentos or 2
@@ -588,6 +566,7 @@ local function notificarPresenciaWeb(evento, extra)
         placeId = tostring(PlaceId),
         escaneados = stats.escaneados or 0,
         encontrados = stats.encontrados or 0,
+        serversUnicos = type(contarVisitadosUnicos) == "function" and contarVisitadosUnicos() or 1,
         canalBot = bridgeLocalUrl or "ntfy-cloud",
         actionActual = estadoActual.action,
         zonaActual = estadoActual.zona,
@@ -609,13 +588,10 @@ local function aplicarComandoTabla(cmd, latencia)
     local acc = string.lower(tostring(cmd.action))
 
     if acc == "ping" then
-        local diagRes = type(ejecutarAutodiagnosticoInterno) == "function"
-            and ejecutarAutodiagnosticoInterno()
-            or "OK"
         notificarPresenciaWeb("pong", {
             pingId = tostring(cmd.pingId or ""),
             pingMs = latencia,
-            selfTest = diagRes
+            selfTest = "SilentMode:OK | Unicos:" .. tostring(contarVisitadosUnicos())
         })
     elseif acc == "test_finding" then
         task.spawn(function()
@@ -639,7 +615,7 @@ local function aplicarComandoTabla(cmd, latencia)
                         precio = "$99.99B/s",
                         precioNum = 99990000000,
                         multiplicador = "X9.99",
-                        fuente = "ServerDB",
+                        fuente = "SilentRead",
                         detalle = estadoActual.zona
                     }
                 }
@@ -659,6 +635,9 @@ local function aplicarComandoTabla(cmd, latencia)
             else
                 estadoActual.keywords = { string.lower(estadoActual.pet) }
             end
+        end
+        if cmd.clearVisited and type(reiniciarHistorialLocal) == "function" then
+            reiniciarHistorialLocal()
         end
         if cmd.refreshServers then
             guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
@@ -747,28 +726,13 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. MOTOR DE PRECIOS EXACTOS Y FILTRADO DE FALSOS POSITIVOS (v11)
+-- 4. ESCÁNER 100% PASIVO (SIN require(), SIN getgc(), SIN GetDebugId())
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
     qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33
 }
 
-local MUTACIONES_FALLBACK = {
-    golden = 1.25,
-    gold = 1.25,
-    diamond = 1.5,
-    rainbow = 2.0,
-    shiny = 1.5,
-    galaxy = 2.5,
-    celestial = 3.0,
-    bloodmoon = 2.5,
-    radioactive = 2.0,
-    corrupted = 2.5,
-    neon = 1.75
-}
-
--- Carpetas/objetos estáticos o bases de jugadores que NUNCA son spawns salvajes del mapa
 local NOMBRES_EXCLUIDOS = {
     "index", "shop", "store", "catalog", "gacha", "eggindex", "collection",
     "leaderboard", "startergui", "plot", "base", "tycoon", "stand", "booth",
@@ -785,16 +749,6 @@ local function limpiarRichText(texto)
     return s:match("^%s*(.-)%s*$") or ""
 end
 
-local function obtenerIdUnico(inst)
-    local ok, id = pcall(function()
-        return inst:GetDebugId()
-    end)
-    if ok and id then
-        return tostring(id)
-    end
-    return tostring(inst)
-end
-
 local function tienePropietarioJugador(inst)
     local okAttr, ownerAttr = pcall(function()
         return inst:GetAttribute("Owner") or inst:GetAttribute("OwnerId") or inst:GetAttribute("Player") or inst:GetAttribute("UserId")
@@ -809,8 +763,8 @@ local function tienePropietarioJugador(inst)
                 return true
             elseif child:IsA("StringValue") and child.Value ~= "" then
                 return true
-            elseif child:IsA("IntValue") or child:IsA("NumberValue") then
-                if child.Value ~= 0 then return true end
+            elseif (child:IsA("IntValue") or child:IsA("NumberValue")) and child.Value ~= 0 then
+                return true
             elseif child:IsA("BoolValue") and child.Value == true then
                 return true
             end
@@ -889,7 +843,6 @@ local function clasificarCampoNumerico(nombreCampo)
     return nil
 end
 
--- Retorna: textoFormateado, numero, esTasaPorSegundo (true = $/s, false = costo compra), multTexto
 local function analizarTextoValor(texto, nombreLabel)
     local limpio = limpiarRichText(texto)
     if limpio == "" then return nil, 0, false, nil end
@@ -903,7 +856,6 @@ local function analizarTextoValor(texto, nombreLabel)
         multEncontrado = string.format("X%.2f", mNum):gsub("%.00$", "")
     end
 
-    -- 1. Tasa explícita por segundo ($.../s o $.../sec)
     local conSlash = string.match(limpio, "(%$?%s*[%d%.,]+%s*[a-zA-Z]*%s*/%s*[sS][eE]?[cC]?)")
     if conSlash then
         local p = conSlash:gsub("%s+", ""):gsub("/[sS][eE][cC]$", "/s"):gsub("/[sS]$", "/s")
@@ -916,7 +868,6 @@ local function analizarTextoValor(texto, nombreLabel)
         end
     end
 
-    -- 2. Valor monetario SIN /s (es costo de compra, NO $/s)
     local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
     if conDolar then
         local p = conDolar:gsub("%s+", "")
@@ -928,7 +879,6 @@ local function analizarTextoValor(texto, nombreLabel)
         end
     end
 
-    -- 3. Número puro en un campo/label cuyo nombre indica tasa o precio
     local tipoCampo = clasificarCampoNumerico(nombreLabel)
     if tipoCampo == "rate" or tipoCampo == "price" then
         local num = textoANumero(limpio)
@@ -941,262 +891,51 @@ local function analizarTextoValor(texto, nombreLabel)
     return nil, 0, false, multEncontrado
 end
 
--- Base de datos en memoria extraída de ReplicatedStorage / ServerData
-local dbServidorPets = {}
-local dbServidorMutaciones = {}
-local dbServidorListo = false
-local totalEntradasServerDB = 0
+-- Lectura 100% pasiva de ValueBase/Attributes en ReplicatedStorage (nunca ejecuta require)
+local dbPasivaPets = {}
+local dbPasivaLista = false
 
-local function registrarPrecioEnDB(nombreClave, rateNum, priceNum)
-    if not nombreClave or nombreClave == "" then return end
-    local clave = string.lower(limpiarRichText(nombreClave))
-    if #clave < 3 or #clave > 48 then return end
+local function construirCachePasiva()
+    if dbPasivaLista then return end
+    dbPasivaLista = true
 
-    local prev = dbServidorPets[clave]
-    if not prev then
-        dbServidorPets[clave] = { rate = 0, price = 0 }
-        prev = dbServidorPets[clave]
-        totalEntradasServerDB = totalEntradasServerDB + 1
-    end
-    if rateNum and rateNum > prev.rate then
-        prev.rate = rateNum
-    end
-    if priceNum and priceNum > prev.price then
-        prev.price = priceNum
-    end
-end
-
-local function extraerStatsDeTablaLua(tbl, clavePadre, visitados, profundidad)
-    if type(tbl) ~= "table" or profundidad > 6 or visitados[tbl] then return end
-    visitados[tbl] = true
-
-    local nombreDetectado = nil
-    for _, campoNom in ipairs({ "Name", "name", "PetName", "petName", "EggName", "eggName", "DisplayName", "displayName", "Title", "title", "Id", "id" }) do
-        if type(tbl[campoNom]) == "string" and tbl[campoNom] ~= "" then
-            nombreDetectado = tbl[campoNom]
-            break
-        end
-    end
-    if not nombreDetectado and type(clavePadre) == "string" and not tonumber(clavePadre) then
-        nombreDetectado = clavePadre
-    end
-
-    local rateEncontrado = 0
-    local priceEncontrado = 0
-    local multEncontrado = 0
-
-    for k, v in pairs(tbl) do
-        local tipoVal = type(v)
-        if tipoVal == "number" or tipoVal == "string" then
-            local num = (tipoVal == "number") and v or textoANumero(v)
-            if num and num > 0 then
-                local tipo = clasificarCampoNumerico(k)
-                if tipo == "rate" and num > rateEncontrado then
-                    rateEncontrado = num
-                elseif tipo == "price" and num > priceEncontrado then
-                    priceEncontrado = num
-                elseif tipo == "mult" and num > 1 and num < 10000 and num > multEncontrado then
-                    multEncontrado = num
-                end
-            end
-        elseif tipoVal == "table" then
-            extraerStatsDeTablaLua(v, k, visitados, profundidad + 1)
-        end
-    end
-
-    if nombreDetectado then
-        if rateEncontrado > 0 or priceEncontrado > 0 then
-            registrarPrecioEnDB(nombreDetectado, rateEncontrado, priceEncontrado)
-        end
-        if multEncontrado > 1 then
-            local mutKey = string.lower(limpiarRichText(nombreDetectado))
-            if #mutKey >= 3 and #mutKey <= 25 then
-                dbServidorMutaciones[mutKey] = math.max(dbServidorMutaciones[mutKey] or 0, multEncontrado)
-            end
-        end
-    end
-end
-
-local function esModuloDatosSeguro(mod)
-    local n = string.lower(mod:GetFullName())
-    for _, bad in ipairs({ "sound", "sfx", "music", "tween", "camera", "anim", "vfx", "particle", "fx", "cmdr", "anticheat", "chat" }) do
-        if string.find(n, bad, 1, true) then
-            return false
-        end
-    end
-    for _, good in ipairs({ "pet", "egg", "item", "data", "config", "stat", "catalog", "index", "info", "entity", "creature", "unit", "rarity", "mutat", "database", "shared", "world", "zone" }) do
-        if string.find(n, good, 1, true) then
-            return true
-        end
-    end
-    return false
-end
-
-local function inspeccionarContenedorInstancias(contenedor)
-    if not contenedor then return end
-    for _, inst in ipairs(contenedor:GetDescendants()) do
-        if inst:IsA("Folder") or inst:IsA("Configuration") or inst:IsA("Model") or inst:IsA("ValueBase") then
-            local rateObj, priceObj = 0, 0
-            local okA, attrs = pcall(function() return inst:GetAttributes() end)
-            if okA and type(attrs) == "table" then
-                for k, v in pairs(attrs) do
-                    local num = tonumber(v) or textoANumero(v)
-                    if num and num > 0 then
-                        local tipo = clasificarCampoNumerico(k)
-                        if tipo == "rate" then rateObj = math.max(rateObj, num)
-                        elseif tipo == "price" then priceObj = math.max(priceObj, num) end
-                    end
-                end
-            end
-
-            for _, hijo in ipairs(inst:GetChildren()) do
-                if hijo:IsA("ValueBase") then
-                    local num = tonumber(hijo.Value) or textoANumero(hijo.Value)
-                    if num and num > 0 then
-                        local tipo = clasificarCampoNumerico(hijo.Name)
-                        if tipo == "rate" then rateObj = math.max(rateObj, num)
-                        elseif tipo == "price" then priceObj = math.max(priceObj, num) end
-                    end
-                end
-            end
-
-            if rateObj > 0 or priceObj > 0 then
-                registrarPrecioEnDB(inst.Name, rateObj, priceObj)
-            end
-        elseif inst:IsA("StringValue") and inst.Value ~= "" then
-            local val = inst.Value
-            if string.sub(val, 1, 1) == "{" or string.sub(val, 1, 1) == "[" then
-                local okJ, dec = pcall(function() return HttpService:JSONDecode(val) end)
-                if okJ and type(dec) == "table" then
-                    extraerStatsDeTablaLua(dec, inst.Name, {}, 1)
-                end
-            end
-        end
-    end
-end
-
-local function construirBaseDatosServidor(forzar)
-    if dbServidorListo and not forzar then return end
-    dbServidorListo = true
-
-    pcall(inspeccionarContenedorInstancias, ReplicatedStorage)
-    pcall(inspeccionarContenedorInstancias, ReplicatedFirst)
-
-    local visitados = {}
-    for _, raiz in ipairs({ ReplicatedStorage, ReplicatedFirst }) do
-        pcall(function()
-            for _, inst in ipairs(raiz:GetDescendants()) do
-                if inst:IsA("ModuleScript") and esModuloDatosSeguro(inst) then
-                    local okReq, modulo = pcall(require, inst)
-                    if okReq and type(modulo) == "table" then
-                        extraerStatsDeTablaLua(modulo, inst.Name, visitados, 1)
-                    end
-                end
-            end
-        end)
-    end
-end
-
-local function consultarRateEnServerDB(nombreVisible, kwMatch, multNum, textoContexto)
-    if not dbServidorListo then
-        construirBaseDatosServidor(false)
-    end
-
-    local candidatos = {}
-    if kwMatch and kwMatch ~= "" then
-        table.insert(candidatos, string.lower(limpiarRichText(kwMatch)))
-    end
-    if nombreVisible and nombreVisible ~= "" then
-        local limVis = string.lower(limpiarRichText(nombreVisible))
-        table.insert(candidatos, limVis)
-        for mutName in pairs(MUTACIONES_FALLBACK) do
-            limVis = limVis:gsub("^" .. mutName .. "%s+", "")
-        end
-        if limVis ~= "" then
-            table.insert(candidatos, limVis)
-        end
-    end
-
-    local entrada = nil
-    for _, cand in ipairs(candidatos) do
-        if dbServidorPets[cand] then
-            entrada = dbServidorPets[cand]
-            break
-        end
-        for dbKey, datos in pairs(dbServidorPets) do
-            if dbKey == cand or string.find(cand, dbKey, 1, true) then
-                entrada = datos
-                break
-            end
-        end
-        if entrada then break end
-    end
-
-    local multEfectivo = (multNum and multNum > 1) and multNum or 1
-    if multEfectivo == 1 then
-        local ctxLow = string.lower((nombreVisible or "") .. " " .. (textoContexto or ""))
-        for mutName, mVal in pairs(dbServidorMutaciones) do
-            if string.find(ctxLow, mutName, 1, true) and mVal > multEfectivo then
-                multEfectivo = mVal
-            end
-        end
-        if multEfectivo == 1 then
-            for mutName, mVal in pairs(MUTACIONES_FALLBACK) do
-                if string.find(ctxLow, mutName, 1, true) and mVal > multEfectivo then
-                    multEfectivo = mVal
-                end
-            end
-        end
-    end
-
-    if entrada and entrada.rate and entrada.rate > 0 then
-        local finalRate = entrada.rate * multEfectivo
-        return formatearNumeroCorto(finalRate, true), finalRate, multEfectivo, "ServerDB"
-    end
-
-    if type(getgc) == "function" then
-        local okGc, gcList = pcall(getgc, true)
-        if okGc and type(gcList) == "table" then
-            local revisadas = 0
-            for _, obj in ipairs(gcList) do
-                if type(obj) == "table" then
-                    revisadas = revisadas + 1
-                    if revisadas > 5000 then break end
-                    local nVal = rawget(obj, "Name") or rawget(obj, "PetName") or rawget(obj, "DisplayName") or rawget(obj, "Id")
-                    if type(nVal) == "string" then
-                        local nLow = string.lower(nVal)
-                        for _, cand in ipairs(candidatos) do
-                            if cand ~= "" and nLow == cand then
-                                local r = rawget(obj, "Rate") or rawget(obj, "CashPerSecond") or rawget(obj, "CashPerSec")
-                                    or rawget(obj, "Income") or rawget(obj, "Generation") or rawget(obj, "MPS")
-                                local numR = textoANumero(r)
-                                if numR > 0 then
-                                    registrarPrecioEnDB(cand, numR, 0)
-                                    local finalR = numR * multEfectivo
-                                    return formatearNumeroCorto(finalR, true), finalR, multEfectivo, "ClientGC"
-                                end
-                            end
+    pcall(function()
+        for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
+            if inst:IsA("Folder") or inst:IsA("Configuration") or inst:IsA("Model") or inst:IsA("ValueBase") then
+                local rateObj, priceObj = 0, 0
+                local okA, attrs = pcall(function() return inst:GetAttributes() end)
+                if okA and type(attrs) == "table" then
+                    for k, v in pairs(attrs) do
+                        local num = tonumber(v) or textoANumero(v)
+                        if num and num > 0 then
+                            local tipo = clasificarCampoNumerico(k)
+                            if tipo == "rate" then rateObj = math.max(rateObj, num)
+                            elseif tipo == "price" then priceObj = math.max(priceObj, num) end
                         end
                     end
                 end
+                for _, hijo in ipairs(inst:GetChildren()) do
+                    if hijo:IsA("ValueBase") then
+                        local num = tonumber(hijo.Value) or textoANumero(hijo.Value)
+                        if num and num > 0 then
+                            local tipo = clasificarCampoNumerico(hijo.Name)
+                            if tipo == "rate" then rateObj = math.max(rateObj, num)
+                            elseif tipo == "price" then priceObj = math.max(priceObj, num) end
+                        end
+                    end
+                end
+                if rateObj > 0 or priceObj > 0 then
+                    local clave = string.lower(limpiarRichText(inst.Name))
+                    if #clave >= 3 and #clave <= 48 then
+                        dbPasivaPets[clave] = { rate = rateObj, price = priceObj }
+                    end
+                end
             end
         end
-    end
-
-    return nil, 0, multEfectivo, nil
+    end)
 end
 
-ejecutarAutodiagnosticoInterno = function()
-    local v1, n1, s1, m1 = analizarTextoValor('<font color="#00ff00"><b>$22.83B/s</b></font> X3.03', "Rate")
-    local v2, n2, s2 = analizarTextoValor('$100.10B', "Price")
-    if v1 == "$22.83B/s" and n1 > 2.2e10 and s1 and m1 == "X3.03" and not s2 and n2 > 1e11 then
-        return "Parser:OK (Rate vs Cost separado) | ServerDB:" .. tostring(totalEntradasServerDB)
-    end
-    return "Parser:WARN"
-end
-
--- Extrae datos SOLO del BillboardGui y atributos propios de este huevo/pet (sin subir a padres lejanos)
-local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, kwMatch)
+local function extraerDatosHuevoPasivo(entidadMundo, guiHuevo, nombreVisible, kwMatch)
     local mejorRateTxt, mejorRateNum = nil, 0
     local mejorBuyTxt, mejorBuyNum = nil, 0
     local mejorMultNum = 1
@@ -1241,9 +980,6 @@ local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, k
         local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
         if okAttr and type(attrs) == "table" then
             for attr, val in pairs(attrs) do
-                if type(val) == "string" then
-                    table.insert(textosLeidos, limpiarRichText(val))
-                end
                 local num = tonumber(val) or textoANumero(val)
                 if num and num > 0 then
                     local tipo = clasificarCampoNumerico(attr)
@@ -1252,7 +988,7 @@ local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, k
                     elseif tipo == "rate" and num >= mejorRateNum then
                         mejorRateNum = num
                         mejorRateTxt = formatearNumeroCorto(num, true)
-                        fuente = "AtributoServer"
+                        fuente = "Atributo"
                     elseif tipo == "price" and num >= mejorBuyNum then
                         mejorBuyNum = num
                         mejorBuyTxt = formatearNumeroCorto(num, false)
@@ -1276,7 +1012,7 @@ local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, k
                     elseif tipo == "rate" and num >= mejorRateNum then
                         mejorRateNum = num
                         mejorRateTxt = formatearNumeroCorto(num, true)
-                        fuente = "ValueServer"
+                        fuente = "ValueBase"
                     elseif tipo == "price" and num >= mejorBuyNum then
                         mejorBuyNum = num
                         mejorBuyTxt = formatearNumeroCorto(num, false)
@@ -1286,12 +1022,10 @@ local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, k
         end
     end
 
-    -- 1. Revisar el BillboardGui propio del huevo
     if guiHuevo then
         revisarInstanciaDirecta(guiHuevo, true)
     end
 
-    -- 2. Revisar solo atributos e hijos directos del modelo/parte del huevo (NUNCA subir a carpetas padre)
     if entidadMundo and entidadMundo ~= workspace then
         revisarInstanciaDirecta(entidadMundo, false)
         for _, child in ipairs(entidadMundo:GetChildren()) do
@@ -1301,23 +1035,17 @@ local function extraerDatosHuevoPreciso(entidadMundo, guiHuevo, nombreVisible, k
         end
     end
 
-    -- 3. Si el cartel del huevo no mostraba $/s (ej: solo mostraba costo de compra o nombre), buscar $/s real en ServerDB
     local displayFinal = mejorRateTxt
     local numFinal = mejorRateNum
 
     if numFinal == 0 then
-        local ctxStr = table.concat(textosLeidos, " ")
-        local dbTxt, dbNum, dbMult, dbFuente = consultarRateEnServerDB(nombreVisible, kwMatch, mejorMultNum, ctxStr)
-        if dbNum > 0 then
-            displayFinal = dbTxt
-            numFinal = dbNum
-            fuente = dbFuente or "ServerDB"
-            if dbMult > mejorMultNum then
-                mejorMultNum = dbMult
-                mejorMultTxt = string.format("X%.2f", dbMult):gsub("%.00$", "")
-            end
+        local claveCand = string.lower(limpiarRichText(kwMatch or nombreVisible or ""))
+        local entrada = dbPasivaPets[claveCand]
+        if entrada and entrada.rate and entrada.rate > 0 then
+            numFinal = entrada.rate * mejorMultNum
+            displayFinal = formatearNumeroCorto(numFinal, true)
+            fuente = "CachePasiva"
         elseif mejorBuyTxt and mejorBuyNum > 0 then
-            -- Mostrar claramente como Costo en lugar de inventar $/s
             displayFinal = "Costo: " .. mejorBuyTxt
             numFinal = 0
             fuente = "CostoHuevo"
@@ -1343,14 +1071,12 @@ local function prepararKeywordsLower(keywords)
     return lista
 end
 
--- Coincidencia precisa de pet (evita falsos positivos con carteles descriptivos largos)
 local function coincideNombrePet(texto, keywordsLower)
     local limpio = limpiarRichText(texto)
     if limpio == "" or #limpio > 46 then
         return nil
     end
     local lower = string.lower(limpio)
-    -- Descartar títulos de zona o frases descriptivas de tablero
     if string.find(lower, "chance", 1, true) or string.find(lower, "unlock", 1, true)
         or string.find(lower, "collect", 1, true) or string.find(lower, "index", 1, true)
         or string.find(lower, "%", 1, true) then
@@ -1361,7 +1087,6 @@ local function coincideNombrePet(texto, keywordsLower)
         if lower == kw then
             return kw
         end
-        -- Permitir prefijos/sufijos cortos como "Golden Archangel" o "Archangel Egg"
         local padded = " " .. lower .. " "
         local kwPad = " " .. kw .. " "
         if string.find(padded, kwPad, 1, true) then
@@ -1377,7 +1102,6 @@ local function obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
         gui = obj:FindFirstAncestorWhichIsA("BillboardGui")
     end
 
-    -- Si viene de un BillboardGui, debe estar habilitado y anclado a una pieza/modelo visible en workspace
     if gui then
         if not gui.Enabled then return nil, nil end
         local target = adorneeOverride or gui.Adornee or gui.Parent
@@ -1391,7 +1115,6 @@ local function obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
         return entidad, gui
     end
 
-    -- Si viene de un Model en workspace, exigir que tenga un BillboardGui activo (así se descartan estatuas y decoraciones)
     if obj and obj:IsA("Model") and obj ~= workspace then
         if esObjetivoNoValido(obj) then return nil, nil end
         local bb = obj:FindFirstChildWhichIsA("BillboardGui", true)
@@ -1403,13 +1126,13 @@ local function obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
     return nil, nil
 end
 
-local function escanearMapaInstantaneo(orden)
-    if not dbServidorListo then
-        construirBaseDatosServidor(false)
+local function escanearMapaSilencioso(orden)
+    if not dbPasivaLista then
+        construirCachePasiva()
     end
 
     local encontrados = {}
-    local yaRegistrados = {}
+    local yaRegistrados = setmetatable({}, { __mode = "k" })
     local keywordsLower = prepararKeywordsLower(orden.keywords)
     local minPrice = orden.minPrice or 0
 
@@ -1439,10 +1162,10 @@ local function escanearMapaInstantaneo(orden)
         local entidad, guiHuevo = obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
         if not entidad then return end
 
-        local clave = obtenerIdUnico(entidad) .. "_" .. petMatch
-        if yaRegistrados[clave] then return end
+        yaRegistrados[entidad] = yaRegistrados[entidad] or {}
+        if yaRegistrados[entidad][petMatch] then return end
 
-        local precioTxt, precioNum, multTxt, fuentePrecio, rawTexto = extraerDatosHuevoPreciso(
+        local precioTxt, precioNum, multTxt, fuentePrecio, rawTexto = extraerDatosHuevoPasivo(
             entidad,
             guiHuevo,
             nombreVisible,
@@ -1453,7 +1176,7 @@ local function escanearMapaInstantaneo(orden)
             return
         end
 
-        yaRegistrados[clave] = true
+        yaRegistrados[entidad][petMatch] = true
         table.insert(encontrados, {
             pet = nombreVisible or petMatch,
             precio = precioTxt,
@@ -1472,11 +1195,9 @@ local function escanearMapaInstantaneo(orden)
 
     local plr = Players.LocalPlayer
     local pg = plr and plr:FindFirstChild("PlayerGui")
-    local miniHud = pg and pg:FindFirstChild("SAE_MiniHUD")
     if pg then
-        for _, gui in ipairs(pg:GetDescendants()) do
-            if (not miniHud or not gui:IsDescendantOf(miniHud))
-                and gui:IsA("BillboardGui")
+        for _, gui in ipairs(pg:GetChildren()) do
+            if gui:IsA("BillboardGui")
                 and gui.Enabled
                 and gui.Adornee
                 and gui.Adornee:IsDescendantOf(workspace) then
@@ -1491,150 +1212,211 @@ local function escanearMapaInstantaneo(orden)
         local connWs = workspace.DescendantAdded:Connect(function(obj)
             pcall(evaluar, obj, nil)
         end)
-        local connPg = nil
-        if pg then
-            connPg = pg.DescendantAdded:Connect(function(obj)
-                if miniHud and obj:IsDescendantOf(miniHud) then return end
-                local gui = obj:FindFirstAncestorWhichIsA("BillboardGui")
-                if gui and gui.Enabled and gui.Adornee and gui.Adornee:IsDescendantOf(workspace) then
-                    pcall(evaluar, obj, gui.Adornee)
-                end
-            end)
-        end
         local inicio = os.clock()
         while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #encontrados == 0 and ejecucionActiva do
-            task.wait(0.05)
+            task.wait(0.08)
         end
         pcall(function() connWs:Disconnect() end)
-        if connPg then pcall(function() connPg:Disconnect() end) end
     end
 
     return encontrados
 end
 
 -- ============================================================================
--- 6. SERVER HOPPER CON EXPIRACIÓN TEMPORAL (TTL)
+-- 5. SERVER HOPPER ZERO-REPEAT (SIEMPRE EN SERVERS DIFERENTES)
 -- ============================================================================
 local visitados = leerJsonLocal(ARCHIVO_HISTORIAL, {})
-local ahoraInit = os.time()
-for id, ts in pairs(visitados) do
-    if type(ts) ~= "number" or (ahoraInit - ts) > CONFIG.ExpiracionServidorSeg then
-        visitados[id] = nil
+
+contarVisitadosUnicos = function()
+    local total = 0
+    for _ in pairs(visitados) do
+        total = total + 1
     end
+    return total
 end
-visitados[game.JobId] = ahoraInit
-guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
 local function limpiarHistorialExpirado()
     local ahora = os.time()
+    local listaOrden = {}
     for id, ts in pairs(visitados) do
         if type(ts) ~= "number" or (ahora - ts) > CONFIG.ExpiracionServidorSeg then
             visitados[id] = nil
+        else
+            table.insert(listaOrden, { id = id, ts = ts })
         end
     end
-    visitados[game.JobId] = ahora
+    if #listaOrden > CONFIG.MaxHistorialServidores then
+        table.sort(listaOrden, function(a, b) return a.ts > b.ts end)
+        local nuevo = {}
+        for i = 1, CONFIG.MaxHistorialServidores do
+            nuevo[listaOrden[i].id] = listaOrden[i].ts
+        end
+        visitados = nuevo
+    end
+    if tostring(game.JobId) ~= "" then
+        visitados[tostring(game.JobId)] = ahora
+    end
 end
 
-local function rellenarCacheServidores()
+reiniciarHistorialLocal = function()
+    visitados = {}
+    if tostring(game.JobId) ~= "" then
+        visitados[tostring(game.JobId)] = os.time()
+    end
+    guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
+    guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
+end
+
+limpiarHistorialExpirado()
+guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
+
+local function reservarServidorEnPuente(candidatoJobId)
+    if not bridgeLocalUrl then
+        return true
+    end
+    local ok, _, body = enviarJsonSync(bridgeLocalUrl .. "/api/servers/claim", {
+        botId = stats.botId,
+        currentJobId = tostring(game.JobId),
+        jobId = tostring(candidatoJobId)
+    }, 1)
+    if ok and type(body) == "string" then
+        local okJ, resp = pcall(function() return HttpService:JSONDecode(body) end)
+        if okJ and type(resp) == "table" and resp.ok then
+            return resp.allowed == true
+        end
+    end
+    return true
+end
+
+local function rellenarCacheServidoresUnicos()
+    limpiarHistorialExpirado()
     local holgados = {}
     local casiLlenos = {}
-    local cursor = nil
+    local vistosEnPagina = {}
 
-    for _ = 1, CONFIG.MaxPaginasAPI do
-        local url = "https://games.roblox.com/v1/games/" .. PlaceId .. "/servers/Public?sortOrder=Desc&limit=100"
-        if cursor then
-            url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
-        end
+    local ordenes = ordenAscendenteAPI and { "Asc", "Desc" } or { "Desc", "Asc" }
+    ordenAscendenteAPI = not ordenAscendenteAPI
 
-        local cuerpo = obtenerTextoHttp(url, false)
-        if not cuerpo then break end
+    for _, sortOrd in ipairs(ordenes) do
+        local cursor = nil
+        for _ = 1, CONFIG.MaxPaginasAPI do
+            local url = "https://games.roblox.com/v1/games/" .. PlaceId .. "/servers/Public?sortOrder=" .. sortOrd .. "&excludeFullGames=true&limit=100"
+            if cursor then
+                url = url .. "&cursor=" .. HttpService:UrlEncode(cursor)
+            end
 
-        local okDecode, datos = pcall(function()
-            return HttpService:JSONDecode(cuerpo)
-        end)
+            local cuerpo = obtenerTextoHttp(url, false)
+            if not cuerpo then break end
 
-        if okDecode and type(datos) == "table" and type(datos.data) == "table" then
-            for _, srv in ipairs(datos.data) do
-                local jugando = tonumber(srv.playing) or 0
-                local maximo = tonumber(srv.maxPlayers) or 0
-                if type(srv) == "table"
-                    and srv.id
-                    and srv.id ~= game.JobId
-                    and not visitados[srv.id]
-                    and jugando >= 1
-                    and jugando < maximo then
-                    if (maximo - jugando) >= 2 then
-                        table.insert(holgados, srv.id)
-                    else
-                        table.insert(casiLlenos, srv.id)
+            local okDecode, datos = pcall(function()
+                return HttpService:JSONDecode(cuerpo)
+            end)
+
+            if okDecode and type(datos) == "table" and type(datos.data) == "table" then
+                for _, srv in ipairs(datos.data) do
+                    local sid = type(srv) == "table" and tostring(srv.id or "") or ""
+                    local jugando = tonumber(srv.playing) or 0
+                    local maximo = tonumber(srv.maxPlayers) or 0
+                    if sid ~= ""
+                        and sid ~= tostring(game.JobId)
+                        and not visitados[sid]
+                        and not vistosEnPagina[sid]
+                        and jugando >= 1
+                        and jugando < maximo then
+                        vistosEnPagina[sid] = true
+                        if (maximo - jugando) >= 2 then
+                            table.insert(holgados, sid)
+                        else
+                            table.insert(casiLlenos, sid)
+                        end
                     end
                 end
-            end
 
-            if (#holgados + #casiLlenos) >= 25 or not datos.nextPageCursor then
+                if (#holgados + #casiLlenos) >= 35 or not datos.nextPageCursor then
+                    break
+                end
+                cursor = datos.nextPageCursor
+            else
                 break
             end
-            cursor = datos.nextPageCursor
-        else
+        end
+
+        if (#holgados + #casiLlenos) >= 20 then
             break
         end
     end
 
-    local nuevos = #holgados > 0 and holgados or casiLlenos
+    local nuevos = {}
+    for _, id in ipairs(holgados) do table.insert(nuevos, id) end
+    for _, id in ipairs(casiLlenos) do table.insert(nuevos, id) end
+
     if #nuevos > 0 then
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = os.time(), lista = nuevos })
     end
     return nuevos
 end
 
-local function obtenerSiguienteServidorInstantaneo()
+local function obtenerSiguienteServidorUnico()
+    limpiarHistorialExpirado()
     local ahora = os.time()
     local cache = leerJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
 
     local disponibles = {}
     if (ahora - (cache.timestamp or 0)) < CONFIG.CacheServidoresSeg and type(cache.lista) == "table" then
         for _, id in ipairs(cache.lista) do
-            if id ~= game.JobId and not visitados[id] then
-                table.insert(disponibles, id)
+            local sid = tostring(id)
+            if sid ~= "" and sid ~= tostring(game.JobId) and not visitados[sid] then
+                table.insert(disponibles, sid)
             end
         end
     end
 
-    if #disponibles > 0 then
-        local idx = math.random(1, #disponibles)
+    while #disponibles > 0 do
+        local idx = math.random(1, math.min(#disponibles, 15))
         local elegido = table.remove(disponibles, idx)
+        visitados[elegido] = os.time()
+        guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = cache.timestamp, lista = disponibles })
 
-        if #disponibles < 6 then
-            task.spawn(rellenarCacheServidores)
+        if reservarServidorEnPuente(elegido) then
+            if #disponibles < 8 then
+                task.spawn(rellenarCacheServidoresUnicos)
+            end
+            return elegido
         end
-
-        return elegido
     end
 
-    local nuevos = rellenarCacheServidores()
-    if #nuevos > 0 then
-        local idx = math.random(1, #nuevos)
+    local nuevos = rellenarCacheServidoresUnicos()
+    while #nuevos > 0 do
+        local idx = math.random(1, math.min(#nuevos, 15))
         local elegido = table.remove(nuevos, idx)
+        visitados[elegido] = os.time()
+        guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
         guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = os.time(), lista = nuevos })
-        return elegido
+
+        if reservarServidorEnPuente(elegido) then
+            return elegido
+        end
     end
 
     return nil
 end
 
-local function serverHopInstantaneo(textoObjetivo)
+local function serverHopSilencioso(textoObjetivo)
     if saltando or not ejecucionActiva or estadoActual.action ~= "start" then return end
     saltando = true
 
     local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
-    limpiarHistorialExpirado()
-    local elegido = obtenerSiguienteServidorInstantaneo()
+    local elegido = obtenerSiguienteServidorUnico()
 
     if not elegido then
-        visitados = { [game.JobId] = os.time() }
-        guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
-        elegido = obtenerSiguienteServidorInstantaneo()
+        actualizarHUD(
+            "Estado: Buscando servers nuevos en API...",
+            "Objetivo: " .. textoObjetivo,
+            "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(contarVisitadosUnicos())
+        )
+        task.wait(1.5)
+        elegido = obtenerSiguienteServidorUnico()
     end
 
     if estadoActual.action ~= "start" or not ejecucionActiva then
@@ -1644,14 +1426,14 @@ local function serverHopInstantaneo(textoObjetivo)
 
     asegurarAutoEjecucion()
 
-    if elegido then
+    if elegido and elegido ~= tostring(game.JobId) then
         visitados[elegido] = os.time()
         guardarJsonLocal(ARCHIVO_HISTORIAL, visitados)
 
         actualizarHUD(
-            "Estado: Saltando a " .. string.sub(elegido, 1, 8) .. "...",
+            "Estado: Cambiando a server " .. string.sub(elegido, 1, 8) .. "...",
             "Objetivo: " .. textoObjetivo,
-            "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados
+            "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(contarVisitadosUnicos())
         )
 
         local okTp = pcall(function()
@@ -1660,21 +1442,24 @@ local function serverHopInstantaneo(textoObjetivo)
 
         if not okTp then
             saltando = false
-            task.wait(0.4)
-            serverHopInstantaneo(textoObjetivo)
+            task.wait(0.8)
+            serverHopSilencioso(textoObjetivo)
             return
         end
     else
-        pcall(function()
-            TeleportService:Teleport(PlaceId, LocalPlayer)
-        end)
+        saltando = false
+        task.wait(1.5)
+        if estadoActual.action == "start" and ejecucionActiva then
+            serverHopSilencioso(textoObjetivo)
+        end
+        return
     end
 
-    task.delay(5.0, function()
+    task.delay(6.0, function()
         if saltando and ejecucionActiva then
             saltando = false
             if estadoActual.action == "start" then
-                serverHopInstantaneo(textoObjetivo)
+                serverHopSilencioso(textoObjetivo)
             end
         end
     end)
@@ -1683,22 +1468,23 @@ end
 registrarConexion(TeleportService.TeleportInitFailed:Connect(function(jugador, teleportResult)
     if jugador == Players.LocalPlayer and ejecucionActiva then
         saltando = false
-        local espera = (teleportResult == Enum.TeleportResult.Flooded) and 2.5 or 0.35
+        local espera = (teleportResult == Enum.TeleportResult.Flooded) and 3.0 or 0.7
         task.wait(espera)
         if estadoActual.action == "start" and ejecucionActiva then
-            serverHopInstantaneo(estadoActual.zona .. " - " .. estadoActual.pet)
+            serverHopSilencioso(estadoActual.zona .. " - " .. estadoActual.pet)
         end
     end
 end))
 
 -- ============================================================================
--- 7. BUCLE PRINCIPAL
+-- 6. BUCLE PRINCIPAL CON RITMO NATURAL
 -- ============================================================================
 if not game:IsLoaded() then
     game.Loaded:Wait()
 end
 
-construirBaseDatosServidor(true)
+esperaNatural()
+construirCachePasiva()
 procesarComandosControl()
 
 while ejecucionActiva do
@@ -1711,12 +1497,12 @@ while ejecucionActiva do
             guardarJsonLocal(ARCHIVO_STATS, stats)
 
             actualizarHUD(
-                "Estado: INICIAR - Escaneando (" .. tostring(totalEntradasServerDB) .. " precios DB)...",
+                "Estado: Escaneando pasivamente...",
                 "Objetivo: " .. etiquetaObjetivo,
-                "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. (stats.encontrados or 0)
+                "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(contarVisitadosUnicos()) .. " | Hallazgos: " .. (stats.encontrados or 0)
             )
 
-            local resultados = escanearMapaInstantaneo(estadoActual)
+            local resultados = escanearMapaSilencioso(estadoActual)
 
             if #resultados > 0 then
                 stats.encontrados = (stats.encontrados or 0) + #resultados
@@ -1725,7 +1511,7 @@ while ejecucionActiva do
                 actualizarHUD(
                     "Estado: ¡HALLAZGO (" .. resultados[1].precio .. " " .. resultados[1].multiplicador .. ")!",
                     "Objetivo: " .. etiquetaObjetivo,
-                    "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. stats.escaneados .. " | Hallazgos: " .. stats.encontrados
+                    "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(contarVisitadosUnicos()) .. " | Hallazgos: " .. stats.encontrados
                 )
 
                 enviarPaqueteHibrido({
@@ -1740,21 +1526,24 @@ while ejecucionActiva do
                     zona = estadoActual.zona,
                     hora = os.date("%H:%M:%S"),
                     escaneados = stats.escaneados,
+                    serversUnicos = contarVisitadosUnicos(),
                     hallazgos = resultados
                 }, 3)
             end
 
+            esperaNatural()
+
             if estadoActual.action == "start" and ejecucionActiva then
-                serverHopInstantaneo(etiquetaObjetivo)
+                serverHopSilencioso(etiquetaObjetivo)
             end
         end
-        task.wait(0.6)
+        task.wait(0.8)
     else
         actualizarHUD(
-            "Estado: DETENIDO (" .. tostring(totalEntradasServerDB) .. " precios DB cargados)",
+            "Estado: DETENIDO (" .. tostring(contarVisitadosUnicos()) .. " servers únicos)",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. (stats.escaneados or 0)
         )
-        task.wait(0.5)
+        task.wait(0.8)
     end
 end
