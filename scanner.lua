@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE ULTRA-FAST SCANNER v9 (EXTRACTOR DE PRECIOS DESDE DATOS DEL SERVIDOR)
+-- SAE ULTRA-FAST SCANNER v10 (AURORA STAG + PRECIOS SERVER DATA + ANTI-AFK)
 -- ============================================================================
 
 local envGlobal = (type(getgenv) == "function" and getgenv()) or _G
@@ -11,10 +11,12 @@ end
 local HttpService = game:GetService("HttpService")
 local TeleportService = game:GetService("TeleportService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
 local RunService = game:GetService("RunService")
 local Lighting = game:GetService("Lighting")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
 
 local CONFIG = {
     Canal = "sae-huevos-privado-94821",
@@ -24,7 +26,7 @@ local CONFIG = {
         "http://127.0.0.1:8765"
     },
     TiempoEsperaSpawn = 0.75,
-    IntervaloSyncLocal = 0.8,
+    IntervaloSyncLocal = 0.75,
     IntervaloSyncCloud = 2.0,
     IntervaloHeartbeatSeg = 8,
     ExpiracionServidorSeg = 600,
@@ -32,13 +34,27 @@ local CONFIG = {
     CacheServidoresSeg = 120
 }
 
+local CATALOGO_DEFECTO = {
+    ["Mundo 1"] = {
+        ["Angels & Demons"] = { "pegasus", "skeleton horse", "archangel", "world burner" },
+        ["Enchanted Forest"] = { "starry fox", "celestial sunlion", "royal skywhale" },
+        ["Alien Planet"] = { "tideler", "abyssjaw", "viridian prowler", "prismare", "obsidian rex", "aurora stag" },
+        ["Tundra"] = { "frosbite", "the abominable", "glacierhorn rhino" }
+    },
+    ["Mundo 2"] = {
+        ["Nutcracker Kingdom"] = { "general nutcracker" },
+        ["Candycane Forest"] = { "frosthorn beast" },
+        ["Christmas Village"] = { "pinecrest turtle" }
+    }
+}
+
 local URL_DATOS_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal
 local URL_CONTROL_CLOUD = "https://ntfy.sh/" .. CONFIG.Canal .. "-ctrl"
 
-local ARCHIVO_HISTORIAL = "sae_visitados_v9.json"
-local ARCHIVO_SERVIDORES = "sae_servers_cache_v9.json"
-local ARCHIVO_ESTADO = "sae_estado_local_v9.json"
-local ARCHIVO_STATS = "sae_stats_v9.json"
+local ARCHIVO_HISTORIAL = "sae_visitados_v10.json"
+local ARCHIVO_SERVIDORES = "sae_servers_cache_v10.json"
+local ARCHIVO_ESTADO = "sae_estado_local_v10.json"
+local ARCHIVO_STATS = "sae_stats_v10.json"
 
 local PlaceId = game.PlaceId
 local saltando = false
@@ -69,7 +85,7 @@ envGlobal.SAE_DETENER_INSTANCIA = function()
 end
 
 -- ============================================================================
--- 1. CONTROL 3D
+-- 1. CONTROL 3D Y ANTI-AFK
 -- ============================================================================
 local function aplicarEstado3D(activo)
     render3DActivo = activo
@@ -87,171 +103,18 @@ end
 
 aplicarEstado3D(false)
 
--- ============================================================================
--- 2. MINI-HUD FLOTANTE EN PLAYERGUI
--- ============================================================================
-local uiLabels = {}
-
-local function crearMiniHUD()
-    task.spawn(function()
-        local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
-        local pg = plr:WaitForChild("PlayerGui", 15)
-        if not pg or not ejecucionActiva then return end
-
-        local viejo = pg:FindFirstChild("SAE_MiniHUD")
-        if viejo then pcall(function() viejo:Destroy() end) end
-
-        local gui = Instance.new("ScreenGui")
-        gui.Name = "SAE_MiniHUD"
-        gui.ResetOnSpawn = false
-        gui.IgnoreGuiInset = false
-        gui.DisplayOrder = 1
-
-        local panel = Instance.new("Frame")
-        panel.Name = "Panel"
-        panel.Size = UDim2.new(0, 365, 0, 84)
-        panel.Position = UDim2.new(0.5, -182, 0, 4)
-        panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
-        panel.BackgroundTransparency = 0.06
-        panel.BorderSizePixel = 0
-        panel.Active = true
-        panel.Parent = gui
-
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 10)
-        corner.Parent = panel
-
-        local stroke = Instance.new("UIStroke")
-        stroke.Color = Color3.fromRGB(59, 130, 246)
-        stroke.Thickness = 1.3
-        stroke.Parent = panel
-
-        local topBar = Instance.new("Frame")
-        topBar.Size = UDim2.new(1, 0, 0, 22)
-        topBar.BackgroundColor3 = Color3.fromRGB(22, 32, 56)
-        topBar.BorderSizePixel = 0
-        topBar.Parent = panel
-
-        local topCorner = Instance.new("UICorner")
-        topCorner.CornerRadius = UDim.new(0, 10)
-        topCorner.Parent = topBar
-
-        local titulo = Instance.new("TextLabel")
-        titulo.Size = UDim2.new(1, -105, 1, 0)
-        titulo.Position = UDim2.new(0, 10, 0, 0)
-        titulo.BackgroundTransparency = 1
-        titulo.TextXAlignment = Enum.TextXAlignment.Left
-        titulo.Font = Enum.Font.Code
-        titulo.TextSize = 11
-        titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
-        titulo.Text = "SAE BOT v9 | CONECTANDO..."
-        titulo.Parent = topBar
-        uiLabels.titulo = titulo
-
-        local btn3D = Instance.new("TextButton")
-        btn3D.Size = UDim2.new(0, 60, 0, 16)
-        btn3D.Position = UDim2.new(1, -90, 0.5, -8)
-        btn3D.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
-        btn3D.TextColor3 = Color3.fromRGB(252, 211, 77)
-        btn3D.Font = Enum.Font.Code
-        btn3D.TextSize = 10
-        btn3D.Text = "3D: OFF"
-        btn3D.BorderSizePixel = 0
-        btn3D.Parent = topBar
-
-        local btn3DCorner = Instance.new("UICorner")
-        btn3DCorner.CornerRadius = UDim.new(0, 5)
-        btn3DCorner.Parent = btn3D
-
-        btn3D.MouseButton1Click:Connect(function()
-            aplicarEstado3D(not render3DActivo)
-            btn3D.Text = render3DActivo and "3D: ON" or "3D: OFF"
-            btn3D.TextColor3 = render3DActivo and Color3.fromRGB(110, 231, 183) or Color3.fromRGB(252, 211, 77)
+task.spawn(function()
+    local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
+    registrarConexion(plr.Idled:Connect(function()
+        pcall(function()
+            VirtualUser:CaptureController()
+            VirtualUser:ClickButton2(Vector2.new())
         end)
-
-        local minimizado = false
-        local btnMin = Instance.new("TextButton")
-        btnMin.Size = UDim2.new(0, 20, 0, 16)
-        btnMin.Position = UDim2.new(1, -26, 0.5, -8)
-        btnMin.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
-        btnMin.TextColor3 = Color3.fromRGB(248, 250, 252)
-        btnMin.Font = Enum.Font.Code
-        btnMin.TextSize = 12
-        btnMin.Text = "-"
-        btnMin.BorderSizePixel = 0
-        btnMin.Parent = topBar
-
-        local btnMinCorner = Instance.new("UICorner")
-        btnMinCorner.CornerRadius = UDim.new(0, 5)
-        btnMinCorner.Parent = btnMin
-
-        local body = Instance.new("Frame")
-        body.Size = UDim2.new(1, -16, 1, -26)
-        body.Position = UDim2.new(0, 8, 0, 24)
-        body.BackgroundTransparency = 1
-        body.Parent = panel
-
-        local function crearLinea(posY, color, texto)
-            local lbl = Instance.new("TextLabel")
-            lbl.Size = UDim2.new(1, 0, 0, 16)
-            lbl.Position = UDim2.new(0, 0, 0, posY)
-            lbl.BackgroundTransparency = 1
-            lbl.TextXAlignment = Enum.TextXAlignment.Left
-            lbl.TextTruncate = Enum.TextTruncate.AtEnd
-            lbl.Font = Enum.Font.Code
-            lbl.TextSize = 11
-            lbl.TextColor3 = color
-            lbl.Text = texto
-            lbl.Parent = body
-            return lbl
-        end
-
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Sincronizando...")
-        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: Mundo 1 - Angels & Demons")
-        uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
-
-        btnMin.MouseButton1Click:Connect(function()
-            minimizado = not minimizado
-            body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 365, 0, 22) or UDim2.new(0, 365, 0, 84)
-            btnMin.Text = minimizado and "+" or "-"
-        end)
-
-        local arrastrando = false
-        local inicioDrag, posInicial
-        topBar.InputBegan:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                arrastrando = true
-                inicioDrag = input.Position
-                posInicial = panel.Position
-            end
-        end)
-        registrarConexion(UserInputService.InputChanged:Connect(function(input)
-            if arrastrando and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-                local delta = input.Position - inicioDrag
-                panel.Position = UDim2.new(posInicial.X.Scale, posInicial.X.Offset + delta.X, posInicial.Y.Scale, posInicial.Y.Offset + delta.Y)
-            end
-        end))
-        registrarConexion(UserInputService.InputEnded:Connect(function(input)
-            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-                arrastrando = false
-            end
-        end))
-
-        gui.Parent = pg
-    end)
-end
-
-crearMiniHUD()
-
-local function actualizarHUD(estado, objetivo, metricas)
-    if estado and uiLabels.estado then uiLabels.estado.Text = estado end
-    if objetivo and uiLabels.objetivo then uiLabels.objetivo.Text = objetivo end
-    if metricas and uiLabels.metricas then uiLabels.metricas.Text = metricas end
-end
+    end))
+end)
 
 -- ============================================================================
--- 3. PERSISTENCIA EN TELEPORT
+-- 2. PERSISTENCIA EN TELEPORT
 -- ============================================================================
 local function leerJsonLocal(archivo, defecto)
     if type(readfile) == "function" and type(isfile) == "function" and isfile(archivo) then
@@ -304,9 +167,9 @@ end
 local estadoActual = leerJsonLocal(ARCHIVO_ESTADO, {
     action = (bootPrevio and bootPrevio.action) or "start",
     mundo = (bootPrevio and bootPrevio.mundo) or "Mundo 1",
-    zona = (bootPrevio and bootPrevio.zona) or "Angels & Demons",
-    pet = (bootPrevio and bootPrevio.pet) or "ALL",
-    keywords = (bootPrevio and bootPrevio.keywords) or { "pegasus", "skeleton horse", "archangel", "world burner" },
+    zona = (bootPrevio and bootPrevio.zona) or "Alien Planet",
+    pet = (bootPrevio and bootPrevio.pet) or "Aurora Stag",
+    keywords = (bootPrevio and bootPrevio.keywords) or { "aurora stag" },
     minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
     ultimoTsControl = 0,
     idsVistos = {}
@@ -372,6 +235,197 @@ local function asegurarAutoEjecucion()
 end
 
 asegurarAutoEjecucion()
+
+-- ============================================================================
+-- 3. MINI-HUD FLOTANTE EN PLAYERGUI (CON PAUSA/PLAY Y 3D TOGGLE)
+-- ============================================================================
+local uiLabels = {}
+
+local function crearMiniHUD()
+    task.spawn(function()
+        local plr = Players.LocalPlayer or Players.PlayerAdded:Wait()
+        local pg = plr:WaitForChild("PlayerGui", 15)
+        if not pg or not ejecucionActiva then return end
+
+        local viejo = pg:FindFirstChild("SAE_MiniHUD")
+        if viejo then pcall(function() viejo:Destroy() end) end
+
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "SAE_MiniHUD"
+        gui.ResetOnSpawn = false
+        gui.IgnoreGuiInset = false
+        gui.DisplayOrder = 1
+
+        local panel = Instance.new("Frame")
+        panel.Name = "Panel"
+        panel.Size = UDim2.new(0, 385, 0, 86)
+        panel.Position = UDim2.new(0.5, -192, 0, 4)
+        panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
+        panel.BackgroundTransparency = 0.06
+        panel.BorderSizePixel = 0
+        panel.Active = true
+        panel.Parent = gui
+
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 10)
+        corner.Parent = panel
+
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(59, 130, 246)
+        stroke.Thickness = 1.3
+        stroke.Parent = panel
+
+        local topBar = Instance.new("Frame")
+        topBar.Size = UDim2.new(1, 0, 0, 22)
+        topBar.BackgroundColor3 = Color3.fromRGB(22, 32, 56)
+        topBar.BorderSizePixel = 0
+        topBar.Parent = panel
+
+        local topCorner = Instance.new("UICorner")
+        topCorner.CornerRadius = UDim.new(0, 10)
+        topCorner.Parent = topBar
+
+        local titulo = Instance.new("TextLabel")
+        titulo.Size = UDim2.new(1, -155, 1, 0)
+        titulo.Position = UDim2.new(0, 10, 0, 0)
+        titulo.BackgroundTransparency = 1
+        titulo.TextXAlignment = Enum.TextXAlignment.Left
+        titulo.Font = Enum.Font.Code
+        titulo.TextSize = 11
+        titulo.TextColor3 = Color3.fromRGB(147, 197, 253)
+        titulo.Text = "SAE BOT v10 | CONECTANDO..."
+        titulo.Parent = topBar
+        uiLabels.titulo = titulo
+
+        local btnRun = Instance.new("TextButton")
+        btnRun.Size = UDim2.new(0, 48, 0, 16)
+        btnRun.Position = UDim2.new(1, -142, 0.5, -8)
+        btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
+        btnRun.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btnRun.Font = Enum.Font.Code
+        btnRun.TextSize = 10
+        btnRun.Text = estadoActual.action == "start" and "ACTIVO" or "PAUSA"
+        btnRun.BorderSizePixel = 0
+        btnRun.Parent = topBar
+        uiLabels.btnRun = btnRun
+
+        local btnRunCorner = Instance.new("UICorner")
+        btnRunCorner.CornerRadius = UDim.new(0, 5)
+        btnRunCorner.Parent = btnRun
+
+        btnRun.MouseButton1Click:Connect(function()
+            estadoActual.action = (estadoActual.action == "start") and "stop" or "start"
+            guardarJsonLocal(ARCHIVO_ESTADO, estadoActual)
+            asegurarAutoEjecucion()
+            btnRun.Text = estadoActual.action == "start" and "ACTIVO" or "PAUSA"
+            btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
+        end)
+
+        local btn3D = Instance.new("TextButton")
+        btn3D.Size = UDim2.new(0, 60, 0, 16)
+        btn3D.Position = UDim2.new(1, -90, 0.5, -8)
+        btn3D.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        btn3D.TextColor3 = Color3.fromRGB(252, 211, 77)
+        btn3D.Font = Enum.Font.Code
+        btn3D.TextSize = 10
+        btn3D.Text = "3D: OFF"
+        btn3D.BorderSizePixel = 0
+        btn3D.Parent = topBar
+
+        local btn3DCorner = Instance.new("UICorner")
+        btn3DCorner.CornerRadius = UDim.new(0, 5)
+        btn3DCorner.Parent = btn3D
+
+        btn3D.MouseButton1Click:Connect(function()
+            aplicarEstado3D(not render3DActivo)
+            btn3D.Text = render3DActivo and "3D: ON" or "3D: OFF"
+            btn3D.TextColor3 = render3DActivo and Color3.fromRGB(110, 231, 183) or Color3.fromRGB(252, 211, 77)
+        end)
+
+        local minimizado = false
+        local btnMin = Instance.new("TextButton")
+        btnMin.Size = UDim2.new(0, 20, 0, 16)
+        btnMin.Position = UDim2.new(1, -26, 0.5, -8)
+        btnMin.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
+        btnMin.TextColor3 = Color3.fromRGB(248, 250, 252)
+        btnMin.Font = Enum.Font.Code
+        btnMin.TextSize = 12
+        btnMin.Text = "-"
+        btnMin.BorderSizePixel = 0
+        btnMin.Parent = topBar
+
+        local btnMinCorner = Instance.new("UICorner")
+        btnMinCorner.CornerRadius = UDim.new(0, 5)
+        btnMinCorner.Parent = btnMin
+
+        local body = Instance.new("Frame")
+        body.Size = UDim2.new(1, -16, 1, -26)
+        body.Position = UDim2.new(0, 8, 0, 24)
+        body.BackgroundTransparency = 1
+        body.Parent = panel
+
+        local function crearLinea(posY, color, texto)
+            local lbl = Instance.new("TextLabel")
+            lbl.Size = UDim2.new(1, 0, 0, 16)
+            lbl.Position = UDim2.new(0, 0, 0, posY)
+            lbl.BackgroundTransparency = 1
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.TextTruncate = Enum.TextTruncate.AtEnd
+            lbl.Font = Enum.Font.Code
+            lbl.TextSize = 11
+            lbl.TextColor3 = color
+            lbl.Text = texto
+            lbl.Parent = body
+            return lbl
+        end
+
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Estado: Sincronizando...")
+        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: Mundo 1 - Alien Planet - Aurora Stag")
+        uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
+
+        btnMin.MouseButton1Click:Connect(function()
+            minimizado = not minimizado
+            body.Visible = not minimizado
+            panel.Size = minimizado and UDim2.new(0, 385, 0, 22) or UDim2.new(0, 385, 0, 86)
+            btnMin.Text = minimizado and "+" or "-"
+        end)
+
+        local arrastrando = false
+        local inicioDrag, posInicial
+        topBar.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                arrastrando = true
+                inicioDrag = input.Position
+                posInicial = panel.Position
+            end
+        end)
+        registrarConexion(UserInputService.InputChanged:Connect(function(input)
+            if arrastrando and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+                local delta = input.Position - inicioDrag
+                panel.Position = UDim2.new(posInicial.X.Scale, posInicial.X.Offset + delta.X, posInicial.Y.Scale, posInicial.Y.Offset + delta.Y)
+            end
+        end))
+        registrarConexion(UserInputService.InputEnded:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                arrastrando = false
+            end
+        end))
+
+        gui.Parent = pg
+    end)
+end
+
+crearMiniHUD()
+
+local function actualizarHUD(estado, objetivo, metricas)
+    if estado and uiLabels.estado then uiLabels.estado.Text = estado end
+    if objetivo and uiLabels.objetivo then uiLabels.objetivo.Text = objetivo end
+    if metricas and uiLabels.metricas then uiLabels.metricas.Text = metricas end
+    if uiLabels.btnRun then
+        uiLabels.btnRun.Text = estadoActual.action == "start" and "ACTIVO" or "PAUSA"
+        uiLabels.btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(239, 68, 68)
+    end
+end
 
 -- ============================================================================
 -- 4. CAPA DE RED HÍBRIDA (PUENTE LOCAL EMULADOR 10.0.2.2 + CLOUD FALLBACK)
@@ -473,7 +527,7 @@ local function marcarEstadoRed(conectado, latenciaMs, detalle)
     if not uiLabels.titulo then return end
     if conectado then
         local sufijo = latenciaMs and (" (" .. tostring(latenciaMs) .. "ms)") or ""
-        local via = bridgeLocalUrl and "BRIDGE LOCAL" or "CLOUD"
+        local via = bridgeLocalUrl and "BRIDGE" or "CLOUD"
         uiLabels.titulo.Text = "SAE [" .. stats.botId .. "] | " .. via .. sufijo
         uiLabels.titulo.TextColor3 = Color3.fromRGB(110, 231, 183)
     else
@@ -590,9 +644,11 @@ local function aplicarComandoTabla(cmd, latencia)
                 escaneados = stats.escaneados,
                 hallazgos = {
                     {
-                        pet = "TEST_E2E_BOT",
+                        pet = "Aurora Stag (TEST)",
                         precio = "$99.99B/s",
+                        precioNum = 99990000000,
                         multiplicador = "X9.99",
+                        fuente = "ServerDB",
                         detalle = estadoActual.zona
                     }
                 }
@@ -606,6 +662,12 @@ local function aplicarComandoTabla(cmd, latencia)
         if tonumber(cmd.minPrice) ~= nil then estadoActual.minPrice = tonumber(cmd.minPrice) end
         if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
             estadoActual.keywords = cmd.keywords
+        elseif CATALOGO_DEFECTO[estadoActual.mundo] and CATALOGO_DEFECTO[estadoActual.mundo][estadoActual.zona] then
+            if estadoActual.pet == "ALL" then
+                estadoActual.keywords = CATALOGO_DEFECTO[estadoActual.mundo][estadoActual.zona]
+            else
+                estadoActual.keywords = { string.lower(estadoActual.pet) }
+            end
         end
         if cmd.refreshServers then
             guardarJsonLocal(ARCHIVO_SERVIDORES, { timestamp = 0, lista = {} })
@@ -694,11 +756,25 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. MOTOR DE PRECIOS DESDE DATOS DEL SERVIDOR (REPLICATED STORAGE + LIVE DATA)
+-- 5. MOTOR DE PRECIOS DESDE DATOS DEL SERVIDOR (6 CAPAS + MUTACIONES)
 -- ============================================================================
 local MULTIPLICADORES = {
     k = 1e3, m = 1e6, b = 1e9, t = 1e12,
     qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33
+}
+
+local MUTACIONES_FALLBACK = {
+    golden = 1.25,
+    gold = 1.25,
+    diamond = 1.5,
+    rainbow = 2.0,
+    shiny = 1.5,
+    galaxy = 2.5,
+    celestial = 3.0,
+    bloodmoon = 2.5,
+    radioactive = 2.0,
+    corrupted = 2.5,
+    neon = 1.75
 }
 
 local CARPETAS_IGNORADAS = {
@@ -834,16 +910,15 @@ local function analizarTextoValor(texto, nombreLabel)
     return nil, 0, false, multEncontrado
 end
 
--- Base de datos en memoria extraída de ReplicatedStorage / ServerData / Index
-local dbServidorPets = {}      -- [nombreLower] = { rate = num, price = num }
-local dbServidorMutaciones = {} -- [mutacionLower] = multNum
+local dbServidorPets = {}
+local dbServidorMutaciones = {}
 local dbServidorListo = false
 local totalEntradasServerDB = 0
 
 local function registrarPrecioEnDB(nombreClave, rateNum, priceNum)
     if not nombreClave or nombreClave == "" then return end
     local clave = string.lower(limpiarRichText(nombreClave))
-    if #clave < 3 or #clave > 45 then return end
+    if #clave < 3 or #clave > 48 then return end
 
     local prev = dbServidorPets[clave]
     if not prev then
@@ -972,21 +1047,23 @@ local function construirBaseDatosServidor(forzar)
     if dbServidorListo and not forzar then return end
     dbServidorListo = true
 
-    -- 1. Carpetas, ValueBases y JSON replicados en ReplicatedStorage
     pcall(inspeccionarContenedorInstancias, ReplicatedStorage)
+    pcall(inspeccionarContenedorInstancias, ReplicatedFirst)
 
-    -- 2. ModuleScripts de configuración/datos en ReplicatedStorage
     local visitados = {}
-    for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
-        if inst:IsA("ModuleScript") and esModuloDatosSeguro(inst) then
-            local okReq, modulo = pcall(require, inst)
-            if okReq and type(modulo) == "table" then
-                extraerStatsDeTablaLua(modulo, inst.Name, visitados, 1)
+    for _, raiz in ipairs({ ReplicatedStorage, ReplicatedFirst }) do
+        pcall(function()
+            for _, inst in ipairs(raiz:GetDescendants()) do
+                if inst:IsA("ModuleScript") and esModuloDatosSeguro(inst) then
+                    local okReq, modulo = pcall(require, inst)
+                    if okReq and type(modulo) == "table" then
+                        extraerStatsDeTablaLua(modulo, inst.Name, visitados, 1)
+                    end
+                end
             end
-        end
+        end)
     end
 
-    -- 3. Leer precios del Índice del juego en PlayerGui como diccionario de respaldo
     local plr = Players.LocalPlayer
     local pg = plr and plr:FindFirstChild("PlayerGui")
     if pg then
@@ -1005,7 +1082,7 @@ local function construirBaseDatosServidor(forzar)
                             else
                                 priceItem = math.max(priceItem, valNum)
                             end
-                        elseif #txt >= 3 and #txt <= 35 and not string.find(txt, "%d") then
+                        elseif #txt >= 3 and #txt <= 38 and not string.find(txt, "%d") then
                             nombreItem = txt
                         end
                     end
@@ -1024,11 +1101,18 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
     end
 
     local candidatos = {}
-    if nombreVisible and nombreVisible ~= "" then
-        table.insert(candidatos, string.lower(limpiarRichText(nombreVisible)))
-    end
     if kwMatch and kwMatch ~= "" then
         table.insert(candidatos, string.lower(limpiarRichText(kwMatch)))
+    end
+    if nombreVisible and nombreVisible ~= "" then
+        local limVis = string.lower(limpiarRichText(nombreVisible))
+        table.insert(candidatos, limVis)
+        for mutName in pairs(MUTACIONES_FALLBACK) do
+            limVis = limVis:gsub("^" .. mutName .. "%s+", "")
+        end
+        if limVis ~= "" then
+            table.insert(candidatos, limVis)
+        end
     end
 
     local entrada = nil
@@ -1046,13 +1130,19 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
         if entrada then break end
     end
 
-    -- Buscar si tiene mutación conocida en el nombre o texto para ajustar el multiplicador
     local multEfectivo = (multNum and multNum > 1) and multNum or 1
-    if multEfectivo == 1 and textoContexto then
-        local ctxLow = string.lower(textoContexto)
+    if multEfectivo == 1 then
+        local ctxLow = string.lower((nombreVisible or "") .. " " .. (textoContexto or ""))
         for mutName, mVal in pairs(dbServidorMutaciones) do
             if string.find(ctxLow, mutName, 1, true) and mVal > multEfectivo then
                 multEfectivo = mVal
+            end
+        end
+        if multEfectivo == 1 then
+            for mutName, mVal in pairs(MUTACIONES_FALLBACK) do
+                if string.find(ctxLow, mutName, 1, true) and mVal > multEfectivo then
+                    multEfectivo = mVal
+                end
             end
         end
     end
@@ -1067,7 +1157,6 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
         end
     end
 
-    -- Fallback: revisar tablas activas replicadas en memoria cliente (getgc)
     if type(getgc) == "function" then
         local okGc, gcList = pcall(getgc, true)
         if okGc and type(gcList) == "table" then
@@ -1075,7 +1164,7 @@ local function consultarPrecioEnServerDB(nombreVisible, kwMatch, multNum, textoC
             for _, obj in ipairs(gcList) do
                 if type(obj) == "table" then
                     revisadas = revisadas + 1
-                    if revisadas > 4500 then break end
+                    if revisadas > 5000 then break end
                     local nVal = rawget(obj, "Name") or rawget(obj, "PetName") or rawget(obj, "DisplayName") or rawget(obj, "Id")
                     if type(nVal) == "string" then
                         local nLow = string.lower(nVal)
@@ -1204,14 +1293,12 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMa
         end
     end
 
-    -- 1. Revisar BillboardGui / SurfaceGui inmediato
     if guiPadre then
         revisarInstanciaCompleta(guiPadre)
     end
 
-    -- 2. Subir hasta 4 ancestros (ej: MeshPart -> EggModel -> Pedestal -> Slot)
     local actual = obj
-    for _ = 1, 4 do
+    for _ = 1, 5 do
         if not actual or actual == workspace or actual == game then break end
         local nLow = string.lower(actual.Name)
         if nLow == "plots" or nLow == "bases" or nLow == "map" or nLow == "world" or nLow == "eggs" or nLow == "pets" then
@@ -1221,14 +1308,13 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMa
         actual = actual.Parent
     end
 
-    -- 3. Revisar BillboardGuis cercanos en un radio de 15 studs (carteles flotantes separados)
     if mejorRateNum == 0 and mejorPrecioNum == 0 then
         local posObj = obtenerPosicionMundo(modeloPadre or obj)
         if posObj then
             for _, desc in ipairs(workspace:GetDescendants()) do
                 if desc:IsA("BillboardGui") or desc:IsA("SurfaceGui") then
                     local posGui = obtenerPosicionMundo(desc.Adornee or desc.Parent)
-                    if posGui and (posGui - posObj).Magnitude <= 15 then
+                    if posGui and (posGui - posObj).Magnitude <= 18 then
                         revisarInstanciaCompleta(desc)
                     end
                 end
@@ -1236,7 +1322,6 @@ local function extraerDatosHuevo(obj, guiPadre, modeloPadre, nombreVisible, kwMa
         end
     end
 
-    -- 4. Si sigue en $0, consultar la base de datos del servidor (ReplicatedStorage / Index / GC)
     local displayPrincipal = mejorRateTxt or (mejorPrecioTxt and (mejorPrecioTxt .. "/s")) or nil
     local numeroPrincipal = mejorRateNum > 0 and mejorRateNum or mejorPrecioNum
 
