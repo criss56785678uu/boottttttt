@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE SILENT SCANNER v17 (DETECCIÓN UNIVERSAL + ANTI-772 + KG EXACTO)
+-- SAE SILENT SCANNER v18 (KG EXACTO DEL HUEVO + SIN $/S + SERVER HOP ANTI-772)
 -- ============================================================================
 
 local getEnvFn = type(getgenv) == "function" and getgenv or nil
@@ -29,23 +29,23 @@ local CONFIG = {
         "http://127.0.0.1:8765"
     },
     Archivos = {
-        Historial = "sae_visitados_v17.json",
-        Servidores = "sae_servers_cache_v17.json",
-        Estado = "sae_estado_local_v17.json",
-        Stats = "sae_stats_v17.json"
+        Historial = "sae_visitados_v18.json",
+        Servidores = "sae_servers_cache_v18.json",
+        Estado = "sae_estado_local_v18.json",
+        Stats = "sae_stats_v18.json"
     },
     TimeoutLocalSeg = 2,
     TimeoutApiSeg = 5,
-    EsperaMinimaNatural = 1.3,
-    EsperaMaximaNatural = 2.0,
-    TiempoEsperaSpawn = 2.2,
-    IntervaloSyncLocal = 0.55,
+    EsperaMinimaNatural = 1.1,
+    EsperaMaximaNatural = 1.7,
+    TiempoEsperaSpawn = 2.0,
+    IntervaloSyncLocal = 0.5,
     IntervaloSyncCloud = 1.8,
     IntervaloHeartbeatSeg = 8,
     ExpiracionServidorSeg = 86400,
     MaxHistorialServidores = 5000,
     MaxPaginasAPI = 8,
-    CacheServidoresSeg = 180
+    CacheServidoresSeg = 150
 }
 
 local CATALOGO_DEFECTO = {
@@ -75,14 +75,15 @@ local RUNTIME = {
     usandoCloudFallback = false,
     ultimoCmdSeqBridge = 0,
     conexionesActivas = {},
-    ordenAscendenteAPI = false,
     hudGuiInstancia = nil,
     descubriendoEnCurso = false,
     syncEnCurso = false,
     redConectada = false,
     ultimaLatenciaMs = nil,
     detalleRed = "CONECTANDO...",
-    forzarEscaneoAhora = false
+    forzarEscaneoAhora = false,
+    forzarSaltoAhora = false,
+    fallosConsecutivosApi = 0
 }
 
 math.randomseed(os.time() + math.floor(os.clock() * 10000))
@@ -100,8 +101,8 @@ local function esperaNatural()
         math.floor(CONFIG.EsperaMaximaNatural * 1000)
     )
     local fin = os.clock() + (ms / 1000)
-    while os.clock() < fin and RUNTIME.ejecucionActiva and not RUNTIME.forzarEscaneoAhora do
-        task.wait(0.1)
+    while os.clock() < fin and RUNTIME.ejecucionActiva and not RUNTIME.forzarEscaneoAhora and not RUNTIME.forzarSaltoAhora do
+        task.wait(0.08)
     end
 end
 
@@ -132,9 +133,9 @@ local function guardarJsonLocal(archivo, tabla)
 end
 
 local bootPrevio = nil
-if type(envLocal.__sae_boot_v17) == "string" and envLocal.__sae_boot_v17 ~= "" then
+if type(envLocal.__sae_boot_v18) == "string" and envLocal.__sae_boot_v18 ~= "" then
     local okB, parsedB = pcall(function()
-        return HttpService:JSONDecode(envLocal.__sae_boot_v17)
+        return HttpService:JSONDecode(envLocal.__sae_boot_v18)
     end)
     if okB and type(parsedB) == "table" then
         bootPrevio = parsedB
@@ -166,7 +167,7 @@ local estadoActual = leerJsonLocal(CONFIG.Archivos.Estado, {
     pet = (bootPrevio and bootPrevio.pet) or "ANY",
     anyPet = (bootPrevio and bootPrevio.anyPet == true) or true,
     keywords = (bootPrevio and bootPrevio.keywords) or {},
-    minPrice = (bootPrevio and tonumber(bootPrevio.minPrice)) or 0,
+    minKg = (bootPrevio and tonumber(bootPrevio.minKg)) or 0,
     minMult = (bootPrevio and tonumber(bootPrevio.minMult)) or 0,
     holdOnFind = (bootPrevio and bootPrevio.holdOnFind ~= false) or true,
     lanUrl = (bootPrevio and bootPrevio.lanUrl) or "http://192.168.1.7:8765",
@@ -177,6 +178,8 @@ if estadoActual.action == "kill" then
     estadoActual.action = "start"
 end
 estadoActual.action = estadoActual.action or "start"
+estadoActual.minKg = tonumber(estadoActual.minKg) or 0
+estadoActual.minMult = tonumber(estadoActual.minMult) or 0
 estadoActual.holdOnFind = (estadoActual.holdOnFind ~= false)
 estadoActual.ultimoTsControl = tonumber(estadoActual.ultimoTsControl) or 0
 
@@ -200,7 +203,7 @@ local function registrarOrdenVista(msgId)
 end
 
 local function limpiarAutoEjecucion()
-    envLocal.__sae_boot_v17 = nil
+    envLocal.__sae_boot_v18 = nil
     if type(writefile) == "function" then
         pcall(function()
             writefile("autoexec/sae_autoboot.lua", "-- SAE Bot detenido por completo\n")
@@ -230,13 +233,13 @@ local function asegurarAutoEjecucion()
         pet = estadoActual.pet,
         anyPet = estadoActual.anyPet,
         keywords = estadoActual.keywords,
-        minPrice = estadoActual.minPrice,
+        minKg = estadoActual.minKg,
         minMult = estadoActual.minMult,
         holdOnFind = estadoActual.holdOnFind
     })
 
     local loaderCode = string.format(
-        'if type(getgenv)=="function" then getgenv().__sae_boot_v17=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
+        'if type(getgenv)=="function" then getgenv().__sae_boot_v18=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
         bootJson,
         CONFIG.UrlScript
     )
@@ -307,7 +310,7 @@ envLocal.SAE_STOP_COMPLETELY = detenerCompletamente
 _G.SAE_STOP_COMPLETELY = detenerCompletamente
 
 -- ============================================================================
--- 3. MINI-HUD INFERIOR IZQUIERDO (SINCRONIZADO CON ESTADO DE RED)
+-- 3. MINI-HUD INFERIOR IZQUIERDO (CON BOTONES SCAN Y HOP)
 -- ============================================================================
 local uiLabels = {}
 
@@ -339,11 +342,11 @@ local function crearMiniHUD()
         local contenedor = obtenerContenedorUISeguro()
         if not contenedor or not RUNTIME.ejecucionActiva then return end
 
-        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v17")
+        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v18")
         if viejo then pcall(function() viejo:Destroy() end) end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "SAE_SilentHUD_v17"
+        gui.Name = "SAE_SilentHUD_v18"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = false
         gui.DisplayOrder = 1
@@ -351,7 +354,7 @@ local function crearMiniHUD()
 
         local panel = Instance.new("Frame")
         panel.Name = "MainFrame"
-        panel.Size = UDim2.new(0, 365, 0, 80)
+        panel.Size = UDim2.new(0, 385, 0, 80)
         panel.Position = UDim2.new(0, 14, 1, -94)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
         panel.BackgroundTransparency = 0.08
@@ -364,7 +367,7 @@ local function crearMiniHUD()
         corner.Parent = panel
 
         local stroke = Instance.new("UIStroke")
-        stroke.Color = Color3.fromRGB(16, 185, 129)
+        stroke.Color = Color3.fromRGB(56, 189, 248)
         stroke.Thickness = 1.2
         stroke.Parent = panel
 
@@ -379,7 +382,7 @@ local function crearMiniHUD()
         topCorner.Parent = topBar
 
         local titulo = Instance.new("TextLabel")
-        titulo.Size = UDim2.new(1, -148, 1, 0)
+        titulo.Size = UDim2.new(1, -182, 1, 0)
         titulo.Position = UDim2.new(0, 10, 0, 0)
         titulo.BackgroundTransparency = 1
         titulo.TextXAlignment = Enum.TextXAlignment.Left
@@ -391,9 +394,29 @@ local function crearMiniHUD()
         uiLabels.titulo = titulo
         aplicarEstadoRedEnHUD()
 
+        local btnHop = Instance.new("TextButton")
+        btnHop.Size = UDim2.new(0, 34, 0, 16)
+        btnHop.Position = UDim2.new(1, -176, 0.5, -8)
+        btnHop.BackgroundColor3 = Color3.fromRGB(139, 92, 246)
+        btnHop.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btnHop.Font = Enum.Font.Code
+        btnHop.TextSize = 10
+        btnHop.Text = "HOP"
+        btnHop.BorderSizePixel = 0
+        btnHop.Parent = topBar
+
+        local btnHopCorner = Instance.new("UICorner")
+        btnHopCorner.CornerRadius = UDim.new(0, 5)
+        btnHopCorner.Parent = btnHop
+
+        btnHop.MouseButton1Click:Connect(function()
+            RUNTIME.saltando = false
+            RUNTIME.forzarSaltoAhora = true
+        end)
+
         local btnScan = Instance.new("TextButton")
         btnScan.Size = UDim2.new(0, 38, 0, 16)
-        btnScan.Position = UDim2.new(1, -140, 0.5, -8)
+        btnScan.Position = UDim2.new(1, -138, 0.5, -8)
         btnScan.BackgroundColor3 = Color3.fromRGB(59, 130, 246)
         btnScan.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnScan.Font = Enum.Font.Code
@@ -412,7 +435,7 @@ local function crearMiniHUD()
 
         local btnRun = Instance.new("TextButton")
         btnRun.Size = UDim2.new(0, 48, 0, 16)
-        btnRun.Position = UDim2.new(1, -98, 0.5, -8)
+        btnRun.Position = UDim2.new(1, -96, 0.5, -8)
         btnRun.BackgroundColor3 = estadoActual.action == "start" and Color3.fromRGB(16, 185, 129) or Color3.fromRGB(245, 158, 11)
         btnRun.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnRun.Font = Enum.Font.Code
@@ -437,7 +460,7 @@ local function crearMiniHUD()
         local minimizado = false
         local btnMin = Instance.new("TextButton")
         btnMin.Size = UDim2.new(0, 20, 0, 16)
-        btnMin.Position = UDim2.new(1, -46, 0.5, -8)
+        btnMin.Position = UDim2.new(1, -45, 0.5, -8)
         btnMin.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
         btnMin.TextColor3 = Color3.fromRGB(248, 250, 252)
         btnMin.Font = Enum.Font.Code
@@ -452,7 +475,7 @@ local function crearMiniHUD()
 
         local btnKill = Instance.new("TextButton")
         btnKill.Size = UDim2.new(0, 20, 0, 16)
-        btnKill.Position = UDim2.new(1, -23, 0.5, -8)
+        btnKill.Position = UDim2.new(1, -22, 0.5, -8)
         btnKill.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
         btnKill.TextColor3 = Color3.fromRGB(255, 255, 255)
         btnKill.Font = Enum.Font.Code
@@ -490,14 +513,14 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(110, 231, 183), "Listo para escanear mapa...")
-        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. (estadoActual.anyPet and "CUALQUIER PET" or estadoActual.pet))
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(125, 211, 252), "Analizando KG de huevos...")
+        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. (estadoActual.anyPet and "CUALQUIER HUEVO (KG)" or estadoActual.pet))
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 365, 0, 22) or UDim2.new(0, 365, 0, 80)
+            panel.Size = minimizado and UDim2.new(0, 385, 0, 22) or UDim2.new(0, 385, 0, 80)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
@@ -735,7 +758,7 @@ do
             canalBot = RUNTIME.bridgeLocalUrl or "ntfy-cloud",
             actionActual = estadoActual.action,
             zonaActual = estadoActual.zona,
-            petActual = estadoActual.anyPet and "ANY" or estadoActual.pet,
+            petActual = estadoActual.anyPet and "ANY (KG)" or estadoActual.pet,
             hora = os.date("%H:%M:%S")
         }
         if type(extra) == "table" then
@@ -767,11 +790,15 @@ do
         elseif acc == "force_scan" then
             RUNTIME.forzarEscaneoAhora = true
             return
+        elseif acc == "force_hop" then
+            RUNTIME.saltando = false
+            RUNTIME.forzarSaltoAhora = true
+            return
         elseif acc == "ping" then
             NET.notificarPresenciaWeb("pong", {
                 pingId = tostring(cmd.pingId or ""),
                 pingMs = latencia,
-                selfTest = "SilentMode:OK | Unicos:" .. tostring(HOPPER.contarVisitadosUnicos())
+                selfTest = "KgMode:OK | Unicos:" .. tostring(HOPPER.contarVisitadosUnicos())
             })
         elseif acc == "test_finding" then
             task.spawn(function()
@@ -792,12 +819,10 @@ do
                     hallazgos = {
                         {
                             pet = "Aurora Stag (TEST)",
-                            precio = "$99.99B/s",
-                            precioNum = 99990000000,
-                            kg = "15.40",
-                            kgNum = 15.40,
-                            multiplicador = "X9.99",
-                            fuente = "SilentRead",
+                            kg = "18.74",
+                            kgNum = 18.74,
+                            multiplicador = "X3.25",
+                            fuente = "KgRead",
                             detalle = estadoActual.zona
                         }
                     }
@@ -809,7 +834,7 @@ do
             if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
             if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
             estadoActual.anyPet = (cmd.anyPet == true or string.upper(tostring(cmd.pet or "")) == "ANY")
-            if tonumber(cmd.minPrice) ~= nil then estadoActual.minPrice = tonumber(cmd.minPrice) end
+            if tonumber(cmd.minKg) ~= nil then estadoActual.minKg = tonumber(cmd.minKg) end
             if tonumber(cmd.minMult) ~= nil then estadoActual.minMult = tonumber(cmd.minMult) end
             if cmd.holdOnFind ~= nil then estadoActual.holdOnFind = (cmd.holdOnFind == true) end
 
@@ -915,22 +940,20 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. ESCÁNER 100% PASIVO + DETECCIÓN UNIVERSAL Y MULTI-PET
+-- 5. ESCÁNER DE KG EXACTO DEL HUEVO (ESTILO v7 + ZERO $/S)
 -- ============================================================================
 do
-    local MULTIPLICADORES = {
-        k = 1e3, m = 1e6, b = 1e9, t = 1e12,
-        qa = 1e15, qi = 1e18, sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30, dc = 1e33
-    }
-
-    -- Solo excluimos interfaces de tienda/índice/ranking y parcelas con dueño
     local NOMBRES_UI_EXCLUIDOS = {
         "eggindex", "petindex", "shop", "store", "catalog", "gacha", "collection",
         "leaderboard", "backpack", "startergear"
     }
 
-    local dbPasivaPets = {}
-    local dbPasivaLista = false
+    local PALABRAS_NO_SON_NOMBRE = {
+        "chance", "unlock", "collect", "index", "tienda", "indice", "coloca",
+        "common", "uncommon", "rare", "epic", "legendary",
+        "mythic", "secret", "godly", "divine", "exclusive", "robux",
+        "ready", "hatch", "open", "abrir", "eclosionar", "listo"
+    }
 
     local function limpiarRichText(texto)
         local s = tostring(texto or "")
@@ -988,314 +1011,66 @@ do
         return false
     end
 
-    local function textoANumero(texto)
-        if type(texto) == "number" then return texto end
-        local limpio = string.lower(limpiarRichText(texto)):gsub(",", ""):gsub("%$", ""):gsub("/sec", ""):gsub("/s", ""):gsub("kg", ""):gsub("%s+", "")
-        local numStr, sufijo = string.match(limpio, "(%d+%.?%d*)([a-z]*)")
-        local base = tonumber(numStr)
-        if not base then return 0 end
-        return base * (MULTIPLICADORES[sufijo] or 1)
-    end
-
-    local function formatearNumeroCorto(val, conPorSegundo)
+    local function formatearKgExacto(val)
         local num = tonumber(val)
-        if not num or num <= 0 then return "$0/s" end
-        local res
-        if num >= 1e15 then res = string.format("$%.2fQa", num / 1e15):gsub("%.00Qa", "Qa")
-        elseif num >= 1e12 then res = string.format("$%.2fT", num / 1e12):gsub("%.00T", "T")
-        elseif num >= 1e9 then res = string.format("$%.2fB", num / 1e9):gsub("%.00B", "B")
-        elseif num >= 1e6 then res = string.format("$%.2fM", num / 1e6):gsub("%.00M", "M")
-        elseif num >= 1e3 then res = string.format("$%.2fK", num / 1e3):gsub("%.00K", "K")
-        else res = "$" .. tostring(math.floor(num)) end
-        return conPorSegundo and (res .. "/s") or res
-    end
-
-    local function formatearKg(val)
-        local num = tonumber(val)
-        if not num or num <= 0 then return "", 0 end
-        local txt = string.format("%.3f", num):gsub("0+$", ""):gsub("%.$", "")
+        if not num or num <= 0 or num > 1000000 then return "", 0 end
+        local txt = string.format("%.4f", num):gsub("0+$", ""):gsub("%.$", "")
         return txt, num
     end
 
-    local function clasificarCampoNumerico(nombreCampo)
+    local function parsearNumeroDecimal(texto)
+        if type(texto) == "number" then return texto end
+        local limpio = limpiarRichText(texto):gsub(",", ".")
+        local numStr = string.match(limpio, "(%d+%.?%d*)")
+        return tonumber(numStr) or 0
+    end
+
+    local function esCampoKg(nombreCampo)
         local n = string.lower(tostring(nombreCampo or ""))
-        if n == "" then return nil end
-
-        if string.find(n, "weight", 1, true) or string.find(n, "mass", 1, true) or n == "kg" or string.find(n, "kg", 1, true) then
-            return "kg"
-        end
-        if string.find(n, "mult", 1, true) or string.find(n, "boost", 1, true) or string.find(n, "factor", 1, true) then
-            return "mult"
-        end
-        if string.find(n, "sec", 1, true) or string.find(n, "rate", 1, true)
-            or string.find(n, "income", 1, true) or string.find(n, "mps", 1, true)
-            or string.find(n, "cps", 1, true) or string.find(n, "gps", 1, true)
-            or string.find(n, "gen", 1, true) or string.find(n, "produce", 1, true)
-            or string.find(n, "output", 1, true) or string.find(n, "earn", 1, true) then
-            return "rate"
-        end
-        if string.find(n, "price", 1, true) or string.find(n, "cost", 1, true)
-            or string.find(n, "buy", 1, true) or string.find(n, "value", 1, true) then
-            return "price"
-        end
-        return nil
+        if n == "" or string.find(n, "max", 1, true) then return false end
+        return n == "kg"
+            or string.find(n, "kg", 1, true) ~= nil
+            or string.find(n, "weight", 1, true) ~= nil
+            or string.find(n, "mass", 1, true) ~= nil
+            or string.find(n, "peso", 1, true) ~= nil
     end
 
-    local function analizarTextoValor(texto, nombreLabel)
+    local function esCampoMult(nombreCampo)
+        local n = string.lower(tostring(nombreCampo or ""))
+        if n == "" then return false end
+        return string.find(n, "mult", 1, true) ~= nil
+            or string.find(n, "boost", 1, true) ~= nil
+            or string.find(n, "factor", 1, true) ~= nil
+    end
+
+    local function esTextoDeKg(limpio)
+        local low = string.lower(limpio)
+        if string.find(low, "kg", 1, true) then return true end
+        if string.find(low, "weight", 1, true) or string.find(low, "peso", 1, true) then return true end
+        if string.match(limpio, "^[%d%.,]+$") then return true end
+        return false
+    end
+
+    local function esNombreHuevoOPetValido(texto)
         local limpio = limpiarRichText(texto)
-        if limpio == "" then return nil, 0, false, nil, 0, 1 end
-
-        local multEncontrado = nil
-        local multNumOut = 1
-        local padded = " " .. limpio .. " "
-        local m1 = string.match(padded, "[^%a][xX]%s*(%d+%.?%d*)")
-        local m2 = string.match(padded, "(%d+%.?%d*)%s*[xX][^%a]")
-        local mNum = tonumber(m1 or m2)
-        if mNum and mNum > 0 and mNum < 10000 then
-            multNumOut = mNum
-            multEncontrado = string.format("X%.2f", mNum):gsub("%.00$", "")
-        end
-
-        local kgNum = 0
-        local kgMatch = string.match(limpio, "([%d%.,]+)%s*[kK][gG]")
-        if kgMatch then
-            kgNum = tonumber((kgMatch:gsub(",", "."))) or 0
-        end
-
-        local conSlash = string.match(limpio, "(%$?%s*[%d%.,]+%s*[a-zA-Z]*%s*/%s*[sS][eE]?[cC]?)")
-        if conSlash then
-            local p = conSlash:gsub("%s+", ""):gsub("/[sS][eE][cC]$", "/s"):gsub("/[sS]$", "/s")
-            if string.sub(p, 1, 1) ~= "$" then
-                p = "$" .. p
-            end
-            local num = textoANumero(p)
-            if num > 0 then
-                return p, num, true, multEncontrado, kgNum, multNumOut
-            end
-        end
-
-        local conDolar = string.match(limpio, "(%$%s*[%d%.,]+%s*[a-zA-Z]*)")
-        if conDolar then
-            local p = conDolar:gsub("%s+", "")
-            local num = textoANumero(p)
-            if num > 0 then
-                local tipoLabel = clasificarCampoNumerico(nombreLabel)
-                local esRate = (tipoLabel == "rate")
-                return (esRate and (p .. "/s") or p), num, esRate, multEncontrado, kgNum, multNumOut
-            end
-        end
-
-        local tipoCampo = clasificarCampoNumerico(nombreLabel)
-        if tipoCampo == "kg" and kgNum == 0 then
-            local n = textoANumero(limpio)
-            if n > 0 and n < 100000 then
-                kgNum = n
-            end
-        elseif tipoCampo == "rate" or tipoCampo == "price" then
-            local num = textoANumero(limpio)
-            if num > 0 then
-                local esRate = (tipoCampo == "rate")
-                return formatearNumeroCorto(num, esRate), num, esRate, multEncontrado, kgNum, multNumOut
-            end
-        end
-
-        return nil, 0, false, multEncontrado, kgNum, multNumOut
-    end
-
-    function SCANNER.construirCachePasiva()
-        if dbPasivaLista then return end
-        dbPasivaLista = true
-
-        pcall(function()
-            for _, inst in ipairs(ReplicatedStorage:GetDescendants()) do
-                if inst:IsA("Folder") or inst:IsA("Configuration") or inst:IsA("Model") or inst:IsA("ValueBase") then
-                    local rateObj, priceObj = 0, 0
-                    local okA, attrs = pcall(function() return inst:GetAttributes() end)
-                    if okA and type(attrs) == "table" then
-                        for k, v in pairs(attrs) do
-                            local num = tonumber(v) or textoANumero(v)
-                            if num and num > 0 then
-                                local tipo = clasificarCampoNumerico(k)
-                                if tipo == "rate" then rateObj = math.max(rateObj, num)
-                                elseif tipo == "price" then priceObj = math.max(priceObj, num) end
-                            end
-                        end
-                    end
-                    for _, hijo in ipairs(inst:GetChildren()) do
-                        if hijo:IsA("ValueBase") then
-                            local num = tonumber(hijo.Value) or textoANumero(hijo.Value)
-                            if num and num > 0 then
-                                local tipo = clasificarCampoNumerico(hijo.Name)
-                                if tipo == "rate" then rateObj = math.max(rateObj, num)
-                                elseif tipo == "price" then priceObj = math.max(priceObj, num) end
-                            end
-                        end
-                    end
-                    if rateObj > 0 or priceObj > 0 then
-                        local clave = string.lower(limpiarRichText(inst.Name))
-                        if #clave >= 3 and #clave <= 48 then
-                            dbPasivaPets[clave] = { rate = rateObj, price = priceObj }
-                        end
-                    end
-                end
-            end
-        end)
-    end
-
-    local function extraerDatosHuevoPasivo(entidadMundo, guiHuevo, nombreVisible, kwMatch)
-        local mejorRateTxt, mejorRateNum = nil, 0
-        local mejorBuyTxt, mejorBuyNum = nil, 0
-        local mejorKgNum = 0
-        local mejorMultNum = 1
-        local mejorMultTxt = nil
-        local textosLeidos = {}
-        local fuente = "BillboardGui"
-
-        local function registrarMult(mTxt)
-            if not mTxt then return end
-            local n = tonumber(string.match(mTxt, "([%d%.]+)"))
-            if n and n >= mejorMultNum then
-                mejorMultNum = n
-                mejorMultTxt = mTxt
-            end
-        end
-
-        local function procesarTexto(txt, nombreLabel)
-            if not txt or txt == "" then return end
-            local limpio = limpiarRichText(txt)
-            if limpio == "" then return end
-            table.insert(textosLeidos, limpio)
-
-            local valTxt, valNum, esPorSeg, mult, kgDet = analizarTextoValor(limpio, nombreLabel)
-            registrarMult(mult)
-            if kgDet and kgDet > mejorKgNum then
-                mejorKgNum = kgDet
-            end
-            if valTxt and valNum > 0 then
-                if esPorSeg then
-                    if valNum >= mejorRateNum then
-                        mejorRateTxt = valTxt
-                        mejorRateNum = valNum
-                    end
-                else
-                    if valNum >= mejorBuyNum then
-                        mejorBuyTxt = valTxt
-                        mejorBuyNum = valNum
-                    end
-                end
-            end
-        end
-
-        local function revisarInstanciaDirecta(inst, incluirDescendientes)
-            if not inst then return end
-            local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
-            if okAttr and type(attrs) == "table" then
-                for attr, val in pairs(attrs) do
-                    local num = tonumber(val) or textoANumero(val)
-                    if num and num > 0 then
-                        local tipo = clasificarCampoNumerico(attr)
-                        if tipo == "kg" and num > mejorKgNum and num < 100000 then
-                            mejorKgNum = num
-                        elseif tipo == "mult" and num > 1 and num < 10000 then
-                            registrarMult(string.format("X%.2f", num):gsub("%.00$", ""))
-                        elseif tipo == "rate" and num >= mejorRateNum then
-                            mejorRateNum = num
-                            mejorRateTxt = formatearNumeroCorto(num, true)
-                            fuente = "Atributo"
-                        elseif tipo == "price" and num >= mejorBuyNum then
-                            mejorBuyNum = num
-                            mejorBuyTxt = formatearNumeroCorto(num, false)
-                        end
-                    end
-                end
-            end
-
-            local lista = incluirDescendientes and inst:GetDescendants() or inst:GetChildren()
-            for _, child in ipairs(lista) do
-                if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
-                    if child.Visible and child.Text ~= "" then
-                        procesarTexto(child.Text, child.Name)
-                    end
-                elseif child:IsA("ValueBase") then
-                    local num = tonumber(child.Value) or textoANumero(child.Value)
-                    if num and num > 0 then
-                        local tipo = clasificarCampoNumerico(child.Name)
-                        if tipo == "kg" and num > mejorKgNum and num < 100000 then
-                            mejorKgNum = num
-                        elseif tipo == "mult" and num > 1 and num < 10000 then
-                            registrarMult(string.format("X%.2f", num):gsub("%.00$", ""))
-                        elseif tipo == "rate" and num >= mejorRateNum then
-                            mejorRateNum = num
-                            mejorRateTxt = formatearNumeroCorto(num, true)
-                            fuente = "ValueBase"
-                        elseif tipo == "price" and num >= mejorBuyNum then
-                            mejorBuyNum = num
-                            mejorBuyTxt = formatearNumeroCorto(num, false)
-                        end
-                    end
-                end
-            end
-        end
-
-        if guiHuevo then
-            revisarInstanciaDirecta(guiHuevo, true)
-        end
-
-        if entidadMundo and entidadMundo ~= workspace then
-            revisarInstanciaDirecta(entidadMundo, false)
-            for _, child in ipairs(entidadMundo:GetChildren()) do
-                if (child:IsA("BillboardGui") or child:IsA("SurfaceGui")) and child.Enabled and child ~= guiHuevo then
-                    revisarInstanciaDirecta(child, true)
-                end
-            end
-        end
-
-        local displayFinal = mejorRateTxt
-        local numFinal = mejorRateNum
-
-        if numFinal == 0 then
-            local claveCand = string.lower(limpiarRichText(kwMatch or nombreVisible or ""))
-            local entrada = dbPasivaPets[claveCand]
-            if entrada and entrada.rate and entrada.rate > 0 then
-                numFinal = entrada.rate * mejorMultNum
-                displayFinal = formatearNumeroCorto(numFinal, true)
-                fuente = "CachePasiva"
-            elseif mejorBuyTxt and mejorBuyNum > 0 then
-                displayFinal = "Costo: " .. mejorBuyTxt
-                numFinal = 0
-                fuente = "CostoHuevo"
-            end
-        end
-
-        local kgTxt, kgVal = formatearKg(mejorKgNum)
-        local rawResumen = table.concat(textosLeidos, " | ")
-        if #rawResumen > 120 then
-            rawResumen = string.sub(rawResumen, 1, 117) .. "..."
-        end
-
-        return (displayFinal or "$0/s"), numFinal, (mejorMultTxt or "X1.00"), mejorMultNum, fuente, rawResumen, kgTxt, kgVal
-    end
-
-    local PALABRAS_IGNORAR_NOMBRE = {
-        "chance", "unlock", "collect", "index", "tienda", "indice", "coloca",
-        "huevo", "egg", "common", "uncommon", "rare", "epic", "legendary",
-        "mythic", "secret", "godly", "divine", "exclusive", "robux"
-    }
-
-    local function esNombrePetPlausible(texto)
-        local limpio = limpiarRichText(texto)
-        if limpio == "" or #limpio < 3 or #limpio > 46 then
+        if limpio == "" or #limpio < 2 or #limpio > 46 then
             return false
         end
-        if not string.match(limpio, "%a%a%a") then
+        if not string.match(limpio, "%a%a") then
             return false
         end
-        if string.find(limpio, "%$", 1, true) or string.find(limpio, "/s", 1, true)
-            or string.find(limpio, "%", 1, true) or string.match(limpio, "^[xX]?%s*[%d%.,]+%s*[xXkKgG]*$") then
+        if string.find(limpio, "%$", 1, true)
+            or string.find(limpio, "/s", 1, true)
+            or string.find(limpio, "%", 1, true)
+            or string.match(limpio, "^[xX]?%s*[%d%.,]+%s*[xXkKgG]*$")
+            or string.match(limpio, "[%d%.,]+%s*[kK][gG]") then
             return false
         end
         local lower = string.lower(limpio)
-        for _, bad in ipairs(PALABRAS_IGNORAR_NOMBRE) do
+        if lower == "kg" or lower == "egg" or lower == "huevo" then
+            return false
+        end
+        for _, bad in ipairs(PALABRAS_NO_SON_NOMBRE) do
             if lower == bad or string.find(lower, "chance", 1, true) or string.find(lower, "unlock", 1, true) then
                 return false
             end
@@ -1303,16 +1078,167 @@ do
         return true
     end
 
-    local function coincideNombrePet(texto, keywordsLower, anyPetMode)
-        if not esNombrePetPlausible(texto) then
-            return nil
-        end
-        local lower = string.lower(limpiarRichText(texto))
+    local function analizarHuevoCompleto(entidadMundo, guiHuevo, nombreSugerido)
+        local mejorKgNum = 0
+        local fuenteKg = "BillboardGui"
+        local mejorMultNum = 1
+        local mejorMultTxt = nil
+        local textosLeidos = {}
+        local candidatosNombre = {}
 
-        if anyPetMode then
-            return lower
+        local tieneEtiquetaUnidadKg = false
+        local numerosSueltosEnGui = {}
+
+        local function registrarKg(val, fuente)
+            local num = tonumber(val)
+            if num and num > 0 and num < 1000000 and num > mejorKgNum then
+                mejorKgNum = num
+                fuenteKg = fuente
+            end
         end
 
+        local function registrarMult(mTxt, mVal)
+            local n = tonumber(mVal) or (mTxt and tonumber(string.match(mTxt, "([%d%.]+)")))
+            if n and n > 1 and n < 10000 and n >= mejorMultNum then
+                mejorMultNum = n
+                mejorMultTxt = mTxt or (string.format("X%.2f", n):gsub("%.00$", ""))
+            end
+        end
+
+        local function procesarTextoLabel(txt, nombreLabel)
+            local limpio = limpiarRichText(txt)
+            if limpio == "" then return end
+            table.insert(textosLeidos, limpio)
+
+            -- 1. Detectar multiplicador (X2.5, 3x, etc.)
+            local padded = " " .. limpio .. " "
+            local m1 = string.match(padded, "[^%a][xX]%s*(%d+%.?%d*)")
+            local m2 = string.match(padded, "(%d+%.?%d*)%s*[xX][^%a]")
+            local mNum = tonumber(m1 or m2)
+            if mNum and mNum > 1 and mNum < 10000 then
+                registrarMult(string.format("X%.2f", mNum):gsub("%.00$", ""), mNum)
+            end
+
+            -- 2. Detectar KG explícito en el texto (ej: "14.85 kg", "14,85kg", "Weight: 14.85")
+            local kgStr = string.match(limpio, "([%d%.,]+)%s*[kK][gG]")
+            if kgStr then
+                local val = tonumber((kgStr:gsub(",", "."))) or 0
+                registrarKg(val, "CartelKG")
+            elseif string.find(string.lower(limpio), "weight", 1, true) or string.find(string.lower(limpio), "peso", 1, true) then
+                local val = parsearNumeroDecimal(limpio)
+                registrarKg(val, "CartelWeight")
+            elseif esCampoKg(nombreLabel) then
+                local val = parsearNumeroDecimal(limpio)
+                registrarKg(val, "LabelKG")
+            end
+
+            -- 3. Detectar etiquetas partidas ("14.85" en un label y "kg" en otro label)
+            local low = string.lower(limpio)
+            if low == "kg" or low == "(kg)" then
+                tieneEtiquetaUnidadKg = true
+            elseif string.match(limpio, "^[%d%.,]+$") then
+                local val = tonumber((limpio:gsub(",", "."))) or 0
+                if val > 0 and val < 100000 then
+                    table.insert(numerosSueltosEnGui, val)
+                end
+            end
+
+            -- 4. Recolectar posible nombre de huevo / pet
+            if not esTextoDeKg(limpio) and esNombreHuevoOPetValido(limpio) then
+                table.insert(candidatosNombre, limpio)
+            end
+        end
+
+        local function inspeccionarInstancia(inst, recorrerDescendientes)
+            if not inst then return end
+
+            -- Revisar Attributes
+            local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
+            if okAttr and type(attrs) == "table" then
+                for k, v in pairs(attrs) do
+                    if esCampoKg(k) then
+                        local num = tonumber(v) or parsearNumeroDecimal(v)
+                        registrarKg(num, "Atributo:" .. tostring(k))
+                    elseif esCampoMult(k) then
+                        local num = tonumber(v) or parsearNumeroDecimal(v)
+                        if num and num > 1 then
+                            registrarMult(nil, num)
+                        end
+                    elseif (string.lower(tostring(k)) == "petname" or string.lower(tostring(k)) == "eggname" or string.lower(tostring(k)) == "displayname") and type(v) == "string" then
+                        local cleanAttr = limpiarRichText(v)
+                        if esNombreHuevoOPetValido(cleanAttr) then
+                            table.insert(candidatosNombre, 1, cleanAttr)
+                        end
+                    end
+                end
+            end
+
+            local lista = recorrerDescendientes and inst:GetDescendants() or inst:GetChildren()
+            for _, child in ipairs(lista) do
+                if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
+                    if child.Text ~= "" then
+                        procesarTextoLabel(child.Text, child.Name)
+                    end
+                elseif child:IsA("ValueBase") then
+                    if esCampoKg(child.Name) then
+                        local num = tonumber(child.Value) or parsearNumeroDecimal(child.Value)
+                        registrarKg(num, "Value:" .. child.Name)
+                    elseif esCampoMult(child.Name) then
+                        local num = tonumber(child.Value) or parsearNumeroDecimal(child.Value)
+                        if num and num > 1 then
+                            registrarMult(nil, num)
+                        end
+                    elseif child:IsA("StringValue") and (string.lower(child.Name) == "petname" or string.lower(child.Name) == "eggname") then
+                        local cleanVal = limpiarRichText(child.Value)
+                        if esNombreHuevoOPetValido(cleanVal) then
+                            table.insert(candidatosNombre, 1, cleanVal)
+                        end
+                    end
+                end
+            end
+        end
+
+        if guiHuevo then
+            inspeccionarInstancia(guiHuevo, true)
+        end
+
+        if entidadMundo and entidadMundo ~= workspace then
+            inspeccionarInstancia(entidadMundo, true)
+        end
+
+        -- Si había una etiqueta "kg" separada de un número suelto en el mismo BillboardGui
+        if mejorKgNum == 0 and tieneEtiquetaUnidadKg and #numerosSueltosEnGui > 0 then
+            for _, n in ipairs(numerosSueltosEnGui) do
+                registrarKg(n, "CartelDivididoKG")
+            end
+        end
+
+        local nombreFinal = nombreSugerido
+        if (not nombreFinal or not esNombreHuevoOPetValido(nombreFinal)) and #candidatosNombre > 0 then
+            nombreFinal = candidatosNombre[1]
+        end
+        if (not nombreFinal or nombreFinal == "") and entidadMundo then
+            local cleanModelName = limpiarRichText(entidadMundo.Name)
+            if esNombreHuevoOPetValido(cleanModelName) then
+                nombreFinal = cleanModelName
+            else
+                nombreFinal = "Huevo (" .. cleanModelName .. ")"
+            end
+        end
+
+        local kgTxt, kgVal = formatearKgExacto(mejorKgNum)
+        local rawResumen = table.concat(textosLeidos, " | ")
+        if #rawResumen > 130 then
+            rawResumen = string.sub(rawResumen, 1, 127) .. "..."
+        end
+
+        return (nombreFinal or "Huevo"), kgTxt, kgVal, (mejorMultTxt or "X1.00"), mejorMultNum, fuenteKg, rawResumen
+    end
+
+    local function coincideFiltroNombre(texto, keywordsLower)
+        local limpio = limpiarRichText(texto)
+        if limpio == "" then return nil end
+        local lower = string.lower(limpio)
         for _, kw in ipairs(keywordsLower) do
             if lower == kw then
                 return kw
@@ -1345,22 +1271,19 @@ do
             return entidad, gui
         end
 
-        if obj and obj:IsA("Model") and obj ~= workspace then
-            if esObjetivoNoValido(obj) then return nil, nil end
-            local bb = obj:FindFirstChildWhichIsA("BillboardGui", true) or obj:FindFirstChildWhichIsA("SurfaceGui", true)
-            if bb and bb.Enabled then
-                return obj, bb
-            end
+        if obj and (obj:IsA("Model") or obj:IsA("BasePart")) and obj ~= workspace then
+            local modelo = obj:IsA("Model") and obj or obj:FindFirstAncestorOfClass("Model")
+            if modelo == workspace then modelo = nil end
+            local entidad = modelo or obj
+            if esObjetivoNoValido(entidad) then return nil, nil end
+            local bb = entidad:FindFirstChildWhichIsA("BillboardGui", true) or entidad:FindFirstChildWhichIsA("SurfaceGui", true)
+            return entidad, bb
         end
 
         return nil, nil
     end
 
     function SCANNER.escanearMapaSilencioso(orden)
-        if not dbPasivaLista then
-            SCANNER.construirCachePasiva()
-        end
-
         local encontrados = {}
         local yaRegistrados = setmetatable({}, { __mode = "k" })
         local anyPetMode = (orden.anyPet == true or string.upper(tostring(orden.pet or "")) == "ANY")
@@ -1371,76 +1294,104 @@ do
                 if s ~= "" then table.insert(keywordsLower, s) end
             end
         end
-        local minPrice = orden.minPrice or 0
-        local minMult = orden.minMult or 0
+        local minKg = tonumber(orden.minKg) or 0
+        local minMult = tonumber(orden.minMult) or 0
 
-        local function evaluar(obj, adorneeOverride)
-            if not obj or obj:IsA("Terrain") or obj:IsA("Camera") then return end
+        local function evaluarEntidad(entidad, guiHuevo, nombreSugerido)
+            if not entidad or yaRegistrados[entidad] then return end
 
-            local petMatch = nil
-            local nombreVisible = nil
-
-            if obj:IsA("TextLabel") then
-                if obj.Visible and obj.Text ~= "" then
-                    petMatch = coincideNombrePet(obj.Text, keywordsLower, anyPetMode)
-                    if petMatch then
-                        nombreVisible = limpiarRichText(obj.Text)
-                    end
-                end
-            elseif obj:IsA("Model") and not anyPetMode then
-                petMatch = coincideNombrePet(obj.Name, keywordsLower, false)
-                if petMatch then
-                    nombreVisible = obj.Name
-                end
-            end
-
-            if not petMatch then return end
-
-            local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-            local entidad, guiHuevo = obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
-            if not entidad then return end
-
-            yaRegistrados[entidad] = yaRegistrados[entidad] or {}
-            if yaRegistrados[entidad][petMatch] then return end
-
-            local precioTxt, precioNum, multTxt, multNum, fuentePrecio, rawTexto, kgTxt, kgVal = extraerDatosHuevoPasivo(
+            local nombreHuevo, kgTxt, kgVal, multTxt, multNum, fuenteKg, rawTexto = analizarHuevoCompleto(
                 entidad,
                 guiHuevo,
-                nombreVisible,
-                petMatch
+                nombreSugerido
             )
 
-            -- En modo Universal (ANY), exigimos que el cartel tenga al menos $/s, costo o multiplicador > 1
-            if anyPetMode and precioNum == 0 and multNum <= 1 and precioTxt == "$0/s" then
+            -- Si estamos en modo Universal (ANY), exigimos que el huevo tenga KG > 0
+            if anyPetMode and kgVal <= 0 then
                 return
             end
 
-            if minPrice > 0 and precioNum < minPrice then
+            -- Si hay filtro de nombre específico, comprobamos que coincida con el nombre del huevo/pet o modelo
+            if not anyPetMode and #keywordsLower > 0 then
+                local matchNombre = coincideFiltroNombre(nombreHuevo, keywordsLower)
+                    or coincideFiltroNombre(entidad.Name, keywordsLower)
+                    or coincideFiltroNombre(rawTexto, keywordsLower)
+                if not matchNombre then
+                    return
+                end
+            end
+
+            -- Filtro de Peso mínimo en Kg
+            if minKg > 0 and kgVal < minKg then
                 return
             end
 
+            -- Filtro de Multiplicador mínimo
             if minMult > 0 and multNum < minMult then
                 return
             end
 
-            yaRegistrados[entidad][petMatch] = true
+            yaRegistrados[entidad] = true
             table.insert(encontrados, {
-                pet = nombreVisible or petMatch,
-                precio = precioTxt,
-                multiplicador = multTxt,
-                precioNum = precioNum,
-                kg = kgTxt,
+                pet = nombreHuevo,
+                kg = kgTxt ~= "" and kgTxt or "0",
                 kgNum = kgVal,
-                fuente = fuentePrecio,
+                multiplicador = multTxt,
+                fuente = fuenteKg,
                 ruta = entidad:GetFullName(),
                 rawTexto = rawTexto,
                 detalle = orden.zona
             })
         end
 
+        local function evaluarObjeto(obj, adorneeOverride)
+            if not obj or obj:IsA("Terrain") or obj:IsA("Camera") then return end
+
+            local esCandidato = false
+            local nombreSugerido = nil
+
+            if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+                if obj.Text ~= "" then
+                    local limpio = limpiarRichText(obj.Text)
+                    if string.find(string.lower(limpio), "kg", 1, true)
+                        or string.find(string.lower(limpio), "weight", 1, true)
+                        or esCampoKg(obj.Name) then
+                        esCandidato = true
+                    elseif not anyPetMode and coincideFiltroNombre(limpio, keywordsLower) then
+                        esCandidato = true
+                        nombreSugerido = limpio
+                    end
+                end
+            elseif obj:IsA("ValueBase") and esCampoKg(obj.Name) then
+                esCandidato = true
+            elseif obj:IsA("Model") or obj:IsA("BasePart") then
+                local okA, attrs = pcall(function() return obj:GetAttributes() end)
+                if okA and type(attrs) == "table" then
+                    for k, _ in pairs(attrs) do
+                        if esCampoKg(k) then
+                            esCandidato = true
+                            break
+                        end
+                    end
+                end
+                if not esCandidato and not anyPetMode and coincideFiltroNombre(obj.Name, keywordsLower) then
+                    esCandidato = true
+                    nombreSugerido = obj.Name
+                end
+            end
+
+            if not esCandidato then return end
+
+            local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
+            local entidad, guiHuevo = obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
+            if not entidad then return end
+
+            evaluarEntidad(entidad, guiHuevo, nombreSugerido)
+        end
+
         local function barridoCompleto()
             for _, obj in ipairs(workspace:GetDescendants()) do
-                pcall(evaluar, obj, nil)
+                pcall(evaluarObjeto, obj, nil)
             end
 
             local plr = Players.LocalPlayer
@@ -1452,7 +1403,7 @@ do
                         and gui.Adornee
                         and gui.Adornee:IsDescendantOf(workspace) then
                         for _, desc in ipairs(gui:GetDescendants()) do
-                            pcall(evaluar, desc, gui.Adornee)
+                            pcall(evaluarObjeto, desc, gui.Adornee)
                         end
                     end
                 end
@@ -1463,13 +1414,13 @@ do
 
         if #encontrados == 0 then
             local connWs = workspace.DescendantAdded:Connect(function(obj)
-                pcall(evaluar, obj, nil)
+                pcall(evaluarObjeto, obj, nil)
             end)
             local inicio = os.clock()
             local ultimoRebarrido = inicio
             while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #encontrados == 0 and RUNTIME.ejecucionActiva do
                 task.wait(0.25)
-                if (os.clock() - ultimoRebarrido) >= 0.75 then
+                if (os.clock() - ultimoRebarrido) >= 0.7 then
                     ultimoRebarrido = os.clock()
                     barridoCompleto()
                 end
@@ -1482,7 +1433,7 @@ do
 end
 
 -- ============================================================================
--- 6. SERVER HOPPER ZERO-REPEAT (ANTI-ERROR 772 SERVIDOR LLENO)
+-- 6. SERVER HOPPER ZERO-REPEAT (DETECCIÓN INSTANTÁNEA DE ERROR 772 + FALLBACK)
 -- ============================================================================
 do
     local visitados = leerJsonLocal(CONFIG.Archivos.Historial, {})
@@ -1530,6 +1481,22 @@ do
     HOPPER.limpiarHistorialExpirado()
     guardarJsonLocal(CONFIG.Archivos.Historial, visitados)
 
+    local function hayErrorTeletransporteActivo()
+        local ok, errCode = pcall(function()
+            return GuiService:GetErrorCode()
+        end)
+        if ok and errCode and errCode ~= Enum.ConnectionError.OK then
+            return true
+        end
+        return false
+    end
+
+    local function limpiarErrorTeletransporte()
+        pcall(function()
+            GuiService:ClearError()
+        end)
+    end
+
     local function reservarServidorEnPuente(candidatoJobId)
         if not RUNTIME.bridgeLocalUrl then
             return true
@@ -1550,12 +1517,12 @@ do
 
     local function rellenarCacheServidoresUnicos()
         HOPPER.limpiarHistorialExpirado()
+        local muyLibres = {}
         local holgados = {}
-        local medios = {}
         local vistosEnPagina = {}
 
-        local ordenes = RUNTIME.ordenAscendenteAPI and { "Asc", "Desc" } or { "Desc", "Asc" }
-        RUNTIME.ordenAscendenteAPI = not RUNTIME.ordenAscendenteAPI
+        -- Siempre priorizamos "Asc" primero para obtener servidores con más espacio y evitar Error 772
+        local ordenes = { "Asc", "Desc" }
 
         for _, sortOrd in ipairs(ordenes) do
             local cursor = nil
@@ -1578,22 +1545,25 @@ do
                         local jugando = tonumber(srv.playing) or 0
                         local maximo = tonumber(srv.maxPlayers) or 0
                         local libres = maximo - jugando
+                        local minCuposRequeridos = (maximo <= 4) and 1 or 2
+
                         if sid ~= ""
+                            and #sid >= 20
                             and sid ~= tostring(game.JobId)
                             and not visitados[sid]
                             and not vistosEnPagina[sid]
                             and jugando >= 1
-                            and libres >= 2 then
+                            and libres >= minCuposRequeridos then
                             vistosEnPagina[sid] = true
-                            if libres >= 3 then
-                                table.insert(holgados, sid)
+                            if libres >= 4 then
+                                table.insert(muyLibres, sid)
                             else
-                                table.insert(medios, sid)
+                                table.insert(holgados, sid)
                             end
                         end
                     end
 
-                    if (#holgados + #medios) >= 35 or not datos.nextPageCursor then
+                    if (#muyLibres + #holgados) >= 40 or not datos.nextPageCursor then
                         break
                     end
                     cursor = datos.nextPageCursor
@@ -1602,17 +1572,20 @@ do
                 end
             end
 
-            if (#holgados + #medios) >= 20 then
+            if (#muyLibres + #holgados) >= 25 then
                 break
             end
         end
 
         local nuevos = {}
+        for _, id in ipairs(muyLibres) do table.insert(nuevos, id) end
         for _, id in ipairs(holgados) do table.insert(nuevos, id) end
-        for _, id in ipairs(medios) do table.insert(nuevos, id) end
 
         if #nuevos > 0 then
+            RUNTIME.fallosConsecutivosApi = 0
             guardarJsonLocal(CONFIG.Archivos.Servidores, { timestamp = os.time(), lista = nuevos })
+        else
+            RUNTIME.fallosConsecutivosApi = (RUNTIME.fallosConsecutivosApi or 0) + 1
         end
         return nuevos
     end
@@ -1633,7 +1606,7 @@ do
         end
 
         while #disponibles > 0 do
-            local idx = math.random(1, math.min(#disponibles, 15))
+            local idx = math.random(1, math.min(#disponibles, 12))
             local elegido = table.remove(disponibles, idx)
             visitados[elegido] = os.time()
             guardarJsonLocal(CONFIG.Archivos.Historial, visitados)
@@ -1649,7 +1622,7 @@ do
 
         local nuevos = rellenarCacheServidoresUnicos()
         while #nuevos > 0 do
-            local idx = math.random(1, math.min(#nuevos, 15))
+            local idx = math.random(1, math.min(#nuevos, 12))
             local elegido = table.remove(nuevos, idx)
             visitados[elegido] = os.time()
             guardarJsonLocal(CONFIG.Archivos.Historial, visitados)
@@ -1663,26 +1636,27 @@ do
         return nil
     end
 
-    function HOPPER.serverHopSilencioso(textoObjetivo)
-        if RUNTIME.saltando or not RUNTIME.ejecucionActiva or estadoActual.action ~= "start" then return end
-        RUNTIME.saltando = true
+    function HOPPER.serverHopSilencioso(textoObjetivo, ignorarPausa)
+        if RUNTIME.saltando or not RUNTIME.ejecucionActiva then return end
+        if not ignorarPausa and estadoActual.action ~= "start" then return end
 
-        pcall(function() GuiService:ClearError() end)
+        RUNTIME.saltando = true
+        limpiarErrorTeletransporte()
 
         local LocalPlayer = Players.LocalPlayer or Players.PlayerAdded:Wait()
         local elegido = obtenerSiguienteServidorUnico()
 
         if not elegido then
             actualizarHUD(
-                "Estado: Buscando servers libres en API...",
+                "Estado: Buscando servers abiertos...",
                 "Objetivo: " .. textoObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos())
             )
-            task.wait(1.5)
+            task.wait(0.8)
             elegido = obtenerSiguienteServidorUnico()
         end
 
-        if estadoActual.action ~= "start" or not RUNTIME.ejecucionActiva then
+        if not RUNTIME.ejecucionActiva or (not ignorarPausa and estadoActual.action ~= "start") then
             RUNTIME.saltando = false
             return
         end
@@ -1694,7 +1668,7 @@ do
             guardarJsonLocal(CONFIG.Archivos.Historial, visitados)
 
             actualizarHUD(
-                "Estado: Saltando a server " .. string.sub(elegido, 1, 8) .. "...",
+                "Estado: Saltando a " .. string.sub(elegido, 1, 8) .. "...",
                 "Objetivo: " .. textoObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos())
             )
@@ -1705,25 +1679,52 @@ do
 
             if not okTp then
                 RUNTIME.saltando = false
-                task.wait(0.8)
-                HOPPER.serverHopSilencioso(textoObjetivo)
+                limpiarErrorTeletransporte()
+                task.wait(0.4)
+                HOPPER.serverHopSilencioso(textoObjetivo, ignorarPausa)
                 return
             end
+        elseif RUNTIME.fallosConsecutivosApi >= 2 then
+            -- Respaldo automático si la API pública de Roblox limita peticiones (HTTP 429)
+            RUNTIME.fallosConsecutivosApi = 0
+            actualizarHUD(
+                "Estado: Salto directo de respaldo...",
+                "Objetivo: " .. textoObjetivo,
+                "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos())
+            )
+            pcall(function()
+                TeleportService:Teleport(RUNTIME.PlaceId, LocalPlayer)
+            end)
         else
             RUNTIME.saltando = false
-            task.wait(1.5)
-            if estadoActual.action == "start" and RUNTIME.ejecucionActiva then
-                HOPPER.serverHopSilencioso(textoObjetivo)
+            task.wait(1.0)
+            if RUNTIME.ejecucionActiva and (ignorarPausa or estadoActual.action == "start") then
+                HOPPER.serverHopSilencioso(textoObjetivo, ignorarPausa)
             end
             return
         end
 
-        task.delay(6.0, function()
+        -- Vigilante rápido (cada 0.35s) para detectar Error 772 al instante y saltar a otro server
+        task.spawn(function()
+            local tInicio = os.clock()
+            while RUNTIME.saltando and RUNTIME.ejecucionActiva and (os.clock() - tInicio) < 4.5 do
+                task.wait(0.35)
+                if hayErrorTeletransporteActivo() then
+                    limpiarErrorTeletransporte()
+                    RUNTIME.saltando = false
+                    task.wait(0.25)
+                    if RUNTIME.ejecucionActiva and (ignorarPausa or estadoActual.action == "start") then
+                        HOPPER.serverHopSilencioso(textoObjetivo, ignorarPausa)
+                    end
+                    return
+                end
+            end
+
             if RUNTIME.saltando and RUNTIME.ejecucionActiva then
+                limpiarErrorTeletransporte()
                 RUNTIME.saltando = false
-                pcall(function() GuiService:ClearError() end)
-                if estadoActual.action == "start" then
-                    HOPPER.serverHopSilencioso(textoObjetivo)
+                if ignorarPausa or estadoActual.action == "start" then
+                    HOPPER.serverHopSilencioso(textoObjetivo, ignorarPausa)
                 end
             end
         end)
@@ -1732,12 +1733,12 @@ end
 
 registrarConexion(TeleportService.TeleportInitFailed:Connect(function(jugador, teleportResult)
     if jugador == Players.LocalPlayer and RUNTIME.ejecucionActiva then
-        RUNTIME.saltando = false
         pcall(function() GuiService:ClearError() end)
-        local espera = (teleportResult == Enum.TeleportResult.Flooded) and 3.0 or 0.6
+        RUNTIME.saltando = false
+        local espera = (teleportResult == Enum.TeleportResult.Flooded) and 2.5 or 0.35
         task.wait(espera)
         if estadoActual.action == "start" and RUNTIME.ejecucionActiva then
-            HOPPER.serverHopSilencioso(estadoActual.anyPet and "CUALQUIER PET" or estadoActual.pet)
+            HOPPER.serverHopSilencioso(estadoActual.anyPet and "CUALQUIER HUEVO (KG)" or estadoActual.pet, false)
         end
     end
 end))
@@ -1750,15 +1751,19 @@ if not game:IsLoaded() then
 end
 
 esperaNatural()
-SCANNER.construirCachePasiva()
 NET.procesarComandosControl()
 
 while RUNTIME.ejecucionActiva do
-    local nombrePet = estadoActual.anyPet and "CUALQUIER PET"
+    local nombrePet = estadoActual.anyPet and "CUALQUIER HUEVO"
         or (estadoActual.pet == "ALL" and ("Todas (" .. #estadoActual.keywords .. ")") or estadoActual.pet)
-    local etiquetaObjetivo = estadoActual.mundo .. " - " .. nombrePet
+    local filtroKgTxt = (estadoActual.minKg and estadoActual.minKg > 0) and (" >= " .. tostring(estadoActual.minKg) .. "kg") or ""
+    local etiquetaObjetivo = nombrePet .. filtroKgTxt
 
-    if estadoActual.action == "start" or RUNTIME.forzarEscaneoAhora then
+    if RUNTIME.forzarSaltoAhora then
+        RUNTIME.forzarSaltoAhora = false
+        HOPPER.serverHopSilencioso(etiquetaObjetivo, true)
+        task.wait(0.5)
+    elseif estadoActual.action == "start" or RUNTIME.forzarEscaneoAhora then
         local fueForzado = RUNTIME.forzarEscaneoAhora
         RUNTIME.forzarEscaneoAhora = false
 
@@ -1767,7 +1772,7 @@ while RUNTIME.ejecucionActiva do
             guardarJsonLocal(CONFIG.Archivos.Stats, stats)
 
             actualizarHUD(
-                "Estado: Escaneando huevos del mapa...",
+                "Estado: Analizando KG de huevos...",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos()) .. " | Hallazgos: " .. (stats.encontrados or 0)
             )
@@ -1779,13 +1784,13 @@ while RUNTIME.ejecucionActiva do
                 stats.encontrados = (stats.encontrados or 0) + #resultados
                 guardarJsonLocal(CONFIG.Archivos.Stats, stats)
 
-                local kgInfo = (resultados[1].kg and resultados[1].kg ~= "") and (" | " .. resultados[1].kg .. "kg") or ""
+                local kgInfo = (resultados[1].kg and resultados[1].kg ~= "") and (resultados[1].kg .. " kg") or "0 kg"
                 local retenerServer = (estadoActual.holdOnFind == true) and (not fueForzado)
 
                 actualizarHUD(
                     retenerServer
-                        and ("¡ENCONTRADO! (" .. resultados[1].precio .. kgInfo .. ") - Esperando JOIN")
-                        or ("¡ENVIADO (" .. #resultados .. ")! " .. resultados[1].pet .. " (" .. resultados[1].precio .. ")"),
+                        and ("¡ENCONTRADO! " .. resultados[1].pet .. " (" .. kgInfo .. ") - Esperando JOIN")
+                        or ("¡ENVIADO (" .. #resultados .. ")! " .. resultados[1].pet .. " (" .. kgInfo .. ")"),
                     "Objetivo: " .. etiquetaObjetivo,
                     "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos()) .. " | Hallazgos: " .. stats.encontrados
                 )
@@ -1814,26 +1819,26 @@ while RUNTIME.ejecucionActiva do
                 end
             elseif fueForzado then
                 actualizarHUD(
-                    "Scan manual: 0 coincidencias en este server",
+                    "Scan manual: 0 huevos con esos KG",
                     "Objetivo: " .. etiquetaObjetivo,
                     "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos())
                 )
             end
 
-            if not fueForzado then
+            if not fueForzado and not RUNTIME.forzarSaltoAhora then
                 esperaNatural()
-                if estadoActual.action == "start" and RUNTIME.ejecucionActiva then
-                    HOPPER.serverHopSilencioso(etiquetaObjetivo)
+                if estadoActual.action == "start" and RUNTIME.ejecucionActiva and not RUNTIME.forzarSaltoAhora then
+                    HOPPER.serverHopSilencioso(etiquetaObjetivo, false)
                 end
             end
         end
-        task.wait(0.8)
+        task.wait(0.6)
     else
         actualizarHUD(
             "Estado: PAUSADO (" .. tostring(HOPPER.contarVisitadosUnicos()) .. " servers únicos)",
             "Objetivo: " .. etiquetaObjetivo,
             "Server: " .. string.sub(game.JobId, 1, 8) .. " | Escaneados: " .. (stats.escaneados or 0)
         )
-        task.wait(0.8)
+        task.wait(0.6)
     end
 end
