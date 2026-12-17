@@ -1,5 +1,5 @@
 -- ============================================================================
--- SAE SILENT SCANNER v18 (KG EXACTO DEL HUEVO + SIN $/S + SERVER HOP ANTI-772)
+-- SAE SILENT SCANNER v19.1 (MOTOR v7 MEMORIA + KG EXACTO + CALCULADORA 37/60)
 -- ============================================================================
 
 local getEnvFn = type(getgenv) == "function" and getgenv or nil
@@ -15,6 +15,7 @@ local refClone = type(cloneref) == "function" and cloneref or function(obj) retu
 local HttpService = refClone(game:GetService("HttpService"))
 local TeleportService = refClone(game:GetService("TeleportService"))
 local ReplicatedStorage = refClone(game:GetService("ReplicatedStorage"))
+local CollectionService = refClone(game:GetService("CollectionService"))
 local Players = refClone(game:GetService("Players"))
 local UserInputService = refClone(game:GetService("UserInputService"))
 local CoreGui = refClone(game:GetService("CoreGui"))
@@ -29,15 +30,15 @@ local CONFIG = {
         "http://127.0.0.1:8765"
     },
     Archivos = {
-        Historial = "sae_visitados_v18.json",
-        Servidores = "sae_servers_cache_v18.json",
-        Estado = "sae_estado_local_v18.json",
-        Stats = "sae_stats_v18.json"
+        Historial = "sae_visitados_v19.json",
+        Servidores = "sae_servers_cache_v19.json",
+        Estado = "sae_estado_local_v19.json",
+        Stats = "sae_stats_v19.json"
     },
     TimeoutLocalSeg = 2,
     TimeoutApiSeg = 5,
-    EsperaMinimaNatural = 1.1,
-    EsperaMaximaNatural = 1.7,
+    EsperaMinimaNatural = 1.0,
+    EsperaMaximaNatural = 1.5,
     TiempoEsperaSpawn = 2.0,
     IntervaloSyncLocal = 0.5,
     IntervaloSyncCloud = 1.8,
@@ -53,7 +54,7 @@ local CATALOGO_DEFECTO = {
         ["Angels & Demons"] = { "pegasus", "skeleton horse", "archangel", "world burner" },
         ["Enchanted Forest"] = { "starry fox", "celestial sunlion", "royal skywhale" },
         ["Alien Planet"] = { "tideler", "abyssjaw", "viridian prowler", "prismare", "obsidian rex", "aurora stag" },
-        ["Tundra"] = { "frosbite", "the abominable", "glacierhorn rhino" }
+        ["Tundra"] = { "frostbite", "the abominable", "glacierhorn rhino" }
     },
     ["Mundo 2"] = {
         ["Nutcracker Kingdom"] = { "general nutcracker" },
@@ -133,9 +134,9 @@ local function guardarJsonLocal(archivo, tabla)
 end
 
 local bootPrevio = nil
-if type(envLocal.__sae_boot_v18) == "string" and envLocal.__sae_boot_v18 ~= "" then
+if type(envLocal.__sae_boot_v19) == "string" and envLocal.__sae_boot_v19 ~= "" then
     local okB, parsedB = pcall(function()
-        return HttpService:JSONDecode(envLocal.__sae_boot_v18)
+        return HttpService:JSONDecode(envLocal.__sae_boot_v19)
     end)
     if okB and type(parsedB) == "table" then
         bootPrevio = parsedB
@@ -160,28 +161,43 @@ if bootPrevio then
     end
 end
 
+local anyPetInicial = true
+if bootPrevio and bootPrevio.anyPet ~= nil then
+    anyPetInicial = (bootPrevio.anyPet == true)
+end
+
+local holdOnFindInicial = true
+if bootPrevio and bootPrevio.holdOnFind ~= nil then
+    holdOnFindInicial = (bootPrevio.holdOnFind == true)
+end
+
 local estadoActual = leerJsonLocal(CONFIG.Archivos.Estado, {
     action = (bootPrevio and bootPrevio.action) or "start",
     mundo = (bootPrevio and bootPrevio.mundo) or "Mundo 1",
     zona = (bootPrevio and bootPrevio.zona) or "Alien Planet",
     pet = (bootPrevio and bootPrevio.pet) or "ANY",
-    anyPet = (bootPrevio and bootPrevio.anyPet == true) or true,
+    anyPet = anyPetInicial,
     keywords = (bootPrevio and bootPrevio.keywords) or {},
     minKg = (bootPrevio and tonumber(bootPrevio.minKg)) or 0,
     minMult = (bootPrevio and tonumber(bootPrevio.minMult)) or 0,
-    holdOnFind = (bootPrevio and bootPrevio.holdOnFind ~= false) or true,
+    holdOnFind = holdOnFindInicial,
     lanUrl = (bootPrevio and bootPrevio.lanUrl) or "http://192.168.1.7:8765",
     ultimoTsControl = 0,
     idsVistos = {}
 })
+
 if estadoActual.action == "kill" then
     estadoActual.action = "start"
 end
 estadoActual.action = estadoActual.action or "start"
+estadoActual.anyPet = (estadoActual.anyPet == true or string.upper(tostring(estadoActual.pet or "")) == "ANY")
 estadoActual.minKg = tonumber(estadoActual.minKg) or 0
 estadoActual.minMult = tonumber(estadoActual.minMult) or 0
 estadoActual.holdOnFind = (estadoActual.holdOnFind ~= false)
 estadoActual.ultimoTsControl = tonumber(estadoActual.ultimoTsControl) or 0
+if type(estadoActual.keywords) ~= "table" then
+    estadoActual.keywords = {}
+end
 
 if type(estadoActual.idsVistos) == "table" then
     for _, id in ipairs(estadoActual.idsVistos) do
@@ -203,7 +219,7 @@ local function registrarOrdenVista(msgId)
 end
 
 local function limpiarAutoEjecucion()
-    envLocal.__sae_boot_v18 = nil
+    envLocal.__sae_boot_v19 = nil
     if type(writefile) == "function" then
         pcall(function()
             writefile("autoexec/sae_autoboot.lua", "-- SAE Bot detenido por completo\n")
@@ -239,7 +255,7 @@ local function asegurarAutoEjecucion()
     })
 
     local loaderCode = string.format(
-        'if type(getgenv)=="function" then getgenv().__sae_boot_v18=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
+        'if type(getgenv)=="function" then getgenv().__sae_boot_v19=%q end;pcall(function() loadstring(game:HttpGet(%q .. "?t=" .. tostring(os.time())))() end)',
         bootJson,
         CONFIG.UrlScript
     )
@@ -310,9 +326,22 @@ envLocal.SAE_STOP_COMPLETELY = detenerCompletamente
 _G.SAE_STOP_COMPLETELY = detenerCompletamente
 
 -- ============================================================================
--- 3. MINI-HUD INFERIOR IZQUIERDO (CON BOTONES SCAN Y HOP)
+-- 3. MINI-HUD INFERIOR IZQUIERDO
 -- ============================================================================
 local uiLabels = {}
+
+local function describirObjetivoActual()
+    if estadoActual.anyPet then
+        return "CUALQUIER HUEVO (KG)"
+    end
+    if estadoActual.pet == "ALL" then
+        return "Zona: " .. tostring(estadoActual.zona) .. " (" .. tostring(#estadoActual.keywords) .. ")"
+    end
+    if #estadoActual.keywords > 1 then
+        return table.concat(estadoActual.keywords, ", ")
+    end
+    return tostring(estadoActual.pet)
+end
 
 local function aplicarEstadoRedEnHUD()
     if not uiLabels.titulo or not RUNTIME.ejecucionActiva then return end
@@ -342,11 +371,11 @@ local function crearMiniHUD()
         local contenedor = obtenerContenedorUISeguro()
         if not contenedor or not RUNTIME.ejecucionActiva then return end
 
-        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v18")
+        local viejo = contenedor:FindFirstChild("SAE_SilentHUD_v19")
         if viejo then pcall(function() viejo:Destroy() end) end
 
         local gui = Instance.new("ScreenGui")
-        gui.Name = "SAE_SilentHUD_v18"
+        gui.Name = "SAE_SilentHUD_v19"
         gui.ResetOnSpawn = false
         gui.IgnoreGuiInset = false
         gui.DisplayOrder = 1
@@ -354,7 +383,7 @@ local function crearMiniHUD()
 
         local panel = Instance.new("Frame")
         panel.Name = "MainFrame"
-        panel.Size = UDim2.new(0, 385, 0, 80)
+        panel.Size = UDim2.new(0, 395, 0, 80)
         panel.Position = UDim2.new(0, 14, 1, -94)
         panel.BackgroundColor3 = Color3.fromRGB(15, 23, 42)
         panel.BackgroundTransparency = 0.08
@@ -404,10 +433,7 @@ local function crearMiniHUD()
         btnHop.Text = "HOP"
         btnHop.BorderSizePixel = 0
         btnHop.Parent = topBar
-
-        local btnHopCorner = Instance.new("UICorner")
-        btnHopCorner.CornerRadius = UDim.new(0, 5)
-        btnHopCorner.Parent = btnHop
+        Instance.new("UICorner", btnHop).CornerRadius = UDim.new(0, 5)
 
         btnHop.MouseButton1Click:Connect(function()
             RUNTIME.saltando = false
@@ -424,10 +450,7 @@ local function crearMiniHUD()
         btnScan.Text = "SCAN"
         btnScan.BorderSizePixel = 0
         btnScan.Parent = topBar
-
-        local btnScanCorner = Instance.new("UICorner")
-        btnScanCorner.CornerRadius = UDim.new(0, 5)
-        btnScanCorner.Parent = btnScan
+        Instance.new("UICorner", btnScan).CornerRadius = UDim.new(0, 5)
 
         btnScan.MouseButton1Click:Connect(function()
             RUNTIME.forzarEscaneoAhora = true
@@ -444,10 +467,7 @@ local function crearMiniHUD()
         btnRun.BorderSizePixel = 0
         btnRun.Parent = topBar
         uiLabels.btnRun = btnRun
-
-        local btnRunCorner = Instance.new("UICorner")
-        btnRunCorner.CornerRadius = UDim.new(0, 5)
-        btnRunCorner.Parent = btnRun
+        Instance.new("UICorner", btnRun).CornerRadius = UDim.new(0, 5)
 
         btnRun.MouseButton1Click:Connect(function()
             estadoActual.action = (estadoActual.action == "start") and "stop" or "start"
@@ -468,10 +488,7 @@ local function crearMiniHUD()
         btnMin.Text = "-"
         btnMin.BorderSizePixel = 0
         btnMin.Parent = topBar
-
-        local btnMinCorner = Instance.new("UICorner")
-        btnMinCorner.CornerRadius = UDim.new(0, 5)
-        btnMinCorner.Parent = btnMin
+        Instance.new("UICorner", btnMin).CornerRadius = UDim.new(0, 5)
 
         local btnKill = Instance.new("TextButton")
         btnKill.Size = UDim2.new(0, 20, 0, 16)
@@ -483,10 +500,7 @@ local function crearMiniHUD()
         btnKill.Text = "X"
         btnKill.BorderSizePixel = 0
         btnKill.Parent = topBar
-
-        local btnKillCorner = Instance.new("UICorner")
-        btnKillCorner.CornerRadius = UDim.new(0, 5)
-        btnKillCorner.Parent = btnKill
+        Instance.new("UICorner", btnKill).CornerRadius = UDim.new(0, 5)
 
         btnKill.MouseButton1Click:Connect(function()
             detenerCompletamente(false)
@@ -513,14 +527,14 @@ local function crearMiniHUD()
             return lbl
         end
 
-        uiLabels.estado = crearLinea(0, Color3.fromRGB(125, 211, 252), "Analizando KG de huevos...")
-        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. (estadoActual.anyPet and "CUALQUIER HUEVO (KG)" or estadoActual.pet))
+        uiLabels.estado = crearLinea(0, Color3.fromRGB(125, 211, 252), "Analizando memoria KG...")
+        uiLabels.objetivo = crearLinea(17, Color3.fromRGB(226, 232, 240), "Objetivo: " .. describirObjetivoActual())
         uiLabels.metricas = crearLinea(34, Color3.fromRGB(148, 163, 184), "Server: " .. string.sub(game.JobId, 1, 8))
 
         btnMin.MouseButton1Click:Connect(function()
             minimizado = not minimizado
             body.Visible = not minimizado
-            panel.Size = minimizado and UDim2.new(0, 385, 0, 22) or UDim2.new(0, 385, 0, 80)
+            panel.Size = minimizado and UDim2.new(0, 395, 0, 22) or UDim2.new(0, 395, 0, 80)
             btnMin.Text = minimizado and "+" or "-"
         end)
 
@@ -758,7 +772,7 @@ do
             canalBot = RUNTIME.bridgeLocalUrl or "ntfy-cloud",
             actionActual = estadoActual.action,
             zonaActual = estadoActual.zona,
-            petActual = estadoActual.anyPet and "ANY (KG)" or estadoActual.pet,
+            petActual = describirObjetivoActual(),
             hora = os.date("%H:%M:%S")
         }
         if type(extra) == "table" then
@@ -798,7 +812,7 @@ do
             NET.notificarPresenciaWeb("pong", {
                 pingId = tostring(cmd.pingId or ""),
                 pingMs = latencia,
-                selfTest = "KgMode:OK | Unicos:" .. tostring(HOPPER.contarVisitadosUnicos())
+                selfTest = "MemScannerV7+37/60:OK | Obj:" .. describirObjetivoActual()
             })
         elseif acc == "test_finding" then
             task.spawn(function()
@@ -818,11 +832,20 @@ do
                     escaneados = stats.escaneados,
                     hallazgos = {
                         {
-                            pet = "Aurora Stag (TEST)",
-                            kg = "18.74",
-                            kgNum = 18.74,
-                            multiplicador = "X3.25",
-                            fuente = "KgRead",
+                            pet = "Aurora Stag [Rainbow X3.50 + Aurora X3.20] (TEST)",
+                            petBase = "Aurora Stag",
+                            kg = "85000",
+                            kgNum = 85000,
+                            baseRate = 1200000000,
+                            baseKg = 8500,
+                            ignoreSizeMult = false,
+                            variante = "Rainbow",
+                            mutaciones = { "Aurora" },
+                            mutNombre = "Rainbow + Aurora",
+                            mutMult = 5.7,
+                            multiplicador = "X10.00",
+                            precioCalc = 1200000000 * (10 ^ (37 / 60)) * 5.7,
+                            fuente = "SERVER",
                             detalle = estadoActual.zona
                         }
                     }
@@ -832,20 +855,26 @@ do
             estadoActual.action = acc
             if cmd.mundo then estadoActual.mundo = tostring(cmd.mundo) end
             if cmd.zona then estadoActual.zona = tostring(cmd.zona) end
-            if cmd.pet then estadoActual.pet = tostring(cmd.pet) end
-            estadoActual.anyPet = (cmd.anyPet == true or string.upper(tostring(cmd.pet or "")) == "ANY")
+            if cmd.pet ~= nil then estadoActual.pet = tostring(cmd.pet) end
+
+            if cmd.anyPet ~= nil then
+                estadoActual.anyPet = (cmd.anyPet == true)
+            else
+                estadoActual.anyPet = (string.upper(tostring(estadoActual.pet or "")) == "ANY")
+            end
+
             if tonumber(cmd.minKg) ~= nil then estadoActual.minKg = tonumber(cmd.minKg) end
             if tonumber(cmd.minMult) ~= nil then estadoActual.minMult = tonumber(cmd.minMult) end
             if cmd.holdOnFind ~= nil then estadoActual.holdOnFind = (cmd.holdOnFind == true) end
 
             if type(cmd.keywords) == "table" and #cmd.keywords > 0 then
                 estadoActual.keywords = cmd.keywords
-            elseif not estadoActual.anyPet and CATALOGO_DEFECTO[estadoActual.mundo] and CATALOGO_DEFECTO[estadoActual.mundo][estadoActual.zona] then
-                if estadoActual.pet == "ALL" then
-                    estadoActual.keywords = CATALOGO_DEFECTO[estadoActual.mundo][estadoActual.zona]
-                else
-                    estadoActual.keywords = { string.lower(estadoActual.pet) }
-                end
+            elseif estadoActual.anyPet then
+                estadoActual.keywords = {}
+            elseif CATALOGO_DEFECTO[estadoActual.mundo] and CATALOGO_DEFECTO[estadoActual.mundo][estadoActual.zona] and estadoActual.pet == "ALL" then
+                estadoActual.keywords = CATALOGO_DEFECTO[estadoActual.mundo][estadoActual.zona]
+            elseif estadoActual.pet ~= "" and estadoActual.pet ~= "ALL" and string.upper(tostring(estadoActual.pet)) ~= "ANY" then
+                estadoActual.keywords = { string.lower(estadoActual.pet) }
             end
 
             if cmd.clearVisited then
@@ -940,495 +969,1073 @@ task.spawn(function()
 end)
 
 -- ============================================================================
--- 5. ESCÁNER DE KG EXACTO DEL HUEVO (ESTILO v7 + ZERO $/S)
+-- 5. ESCÁNER EXACTO DE MEMORIA, KG Y CÁLCULO 37/60 (MOTOR v7 + FILTRO ESTRICTO)
 -- ============================================================================
 do
-    local NOMBRES_UI_EXCLUIDOS = {
-        "eggindex", "petindex", "shop", "store", "catalog", "gacha", "collection",
-        "leaderboard", "backpack", "startergear"
+    local MULTIPLICADORES_NUM = {
+        k = 1e3, m = 1e6, b = 1e9, t = 1e12,
+        qa = 1e15, qd = 1e15,
+        qi = 1e18, qn = 1e18,
+        sx = 1e21, sp = 1e24, oc = 1e27, no = 1e30,
+        dc = 1e33, de = 1e33, ud = 1e36, dd = 1e39, td = 1e42
     }
 
-    local PALABRAS_NO_SON_NOMBRE = {
-        "chance", "unlock", "collect", "index", "tienda", "indice", "coloca",
-        "common", "uncommon", "rare", "epic", "legendary",
-        "mythic", "secret", "godly", "divine", "exclusive", "robux",
-        "ready", "hatch", "open", "abrir", "eclosionar", "listo"
+    local VARIANTES_SET = {
+        silver = "Silver",
+        golden = "Golden",
+        gold = "Golden",
+        rainbow = "Rainbow"
     }
 
-    local function limpiarRichText(texto)
-        local s = tostring(texto or "")
-        s = s:gsub("<[^>]+>", " ")
-        s = s:gsub("\n", " ")
+    local function limpiarTexto(t)
+        return tostring(t or "")
+            :gsub("<[^>]+>", " ")
+            :gsub("[\r\n]+", " ")
+            :gsub("%s+", " ")
+            :match("^%s*(.-)%s*$") or ""
+    end
+
+    local function normalizar(t)
+        local s = string.lower(limpiarTexto(t))
+        s = s:gsub("^eggmodels/", "")
+        s = s:gsub("%b[]", " "):gsub("%b()", " ")
+        s = s:gsub("[_%-%./\\|!%?:;,'\"#]", " ")
         s = s:gsub("%s+", " ")
         return s:match("^%s*(.-)%s*$") or ""
     end
 
-    local function tienePropietarioJugador(inst)
-        local okAttr, ownerAttr = pcall(function()
-            return inst:GetAttribute("Owner") or inst:GetAttribute("OwnerId") or inst:GetAttribute("Player") or inst:GetAttribute("UserId")
-        end)
-        if okAttr and ownerAttr ~= nil and tostring(ownerAttr) ~= "" and tostring(ownerAttr) ~= "0" then
-            return true
+    local function textoANumero(txt, esPesoKg)
+        if type(txt) == "number" then return txt end
+        local limpio = string.lower(limpiarTexto(txt))
+            :gsub("%$", "")
+            :gsub("%+", "")
+            :gsub("/sec", "")
+            :gsub("/s", "")
+            :gsub("kg", "")
+            :gsub("[%(%)]", "")
+            :gsub("%s+", "")
+
+        local numPart, sufijo = string.match(limpio, "^([%d%.,]+)([a-z]*)$")
+        if not numPart then
+            numPart, sufijo = string.match(limpio, "([%d%.,]+)([a-z]*)")
         end
-        for _, child in ipairs(inst:GetChildren()) do
-            local cLow = string.lower(child.Name)
-            if cLow == "owner" or cLow == "ownerid" or cLow == "player" or cLow == "claimed" then
-                if child:IsA("ObjectValue") and child.Value ~= nil then
-                    return true
-                elseif child:IsA("StringValue") and child.Value ~= "" then
-                    return true
-                elseif (child:IsA("IntValue") or child:IsA("NumberValue")) and child.Value ~= 0 then
-                    return true
-                elseif child:IsA("BoolValue") and child.Value == true then
-                    return true
+        if not numPart then return 0 end
+
+        local _, cantComas = numPart:gsub(",", "")
+        local _, cantPuntos = numPart:gsub("%.", "")
+
+        if cantComas == 1 and cantPuntos == 0 then
+            local antes, despues = string.match(numPart, "^(%d+),(%d+)$")
+            if antes and despues then
+                if sufijo ~= "" or #despues ~= 3 or (esPesoKg and tonumber(antes) and tonumber(antes) < 1000) then
+                    numPart = antes .. "." .. despues
+                else
+                    numPart = antes .. despues
                 end
             end
+        else
+            numPart = numPart:gsub(",", "")
         end
-        return false
+
+        local base = tonumber(numPart)
+        if not base then return 0 end
+        return base * (MULTIPLICADORES_NUM[sufijo] or 1)
     end
 
-    local function esObjetivoNoValido(inst)
-        if not inst then return true end
-        local actual = inst
-        while actual and actual ~= game do
-            if actual:IsA("ScreenGui") or actual:IsA("Backpack") or actual:IsA("StarterGear") then
-                return true
-            end
-            if actual:IsA("Model") and Players:GetPlayerFromCharacter(actual) then
-                return true
-            end
-            if actual ~= workspace and tienePropietarioJugador(actual) then
-                return true
-            end
-            local nombre = string.lower(actual.Name)
-            for _, excl in ipairs(NOMBRES_UI_EXCLUIDOS) do
-                if string.find(nombre, excl, 1, true) then
-                    return true
-                end
-            end
-            actual = actual.Parent
-        end
-        return false
+    local function formatearKgExacto(kg)
+        local n = tonumber(kg)
+        if not n or n <= 0 then return "0", 0 end
+        local txt = string.format("%.4f", n):gsub("0+$", ""):gsub("%.$", "")
+        return txt, n
     end
 
-    local function formatearKgExacto(val)
+    local function formatearMult(mult)
+        local n = tonumber(mult)
+        if not n or n <= 0 then return "X1.00" end
+        return string.format("X%.2f", n)
+    end
+
+    local function formatearPrecio(val)
         local num = tonumber(val)
-        if not num or num <= 0 or num > 1000000 then return "", 0 end
-        local txt = string.format("%.4f", num):gsub("0+$", ""):gsub("%.$", "")
-        return txt, num
+        if not num or num <= 0 then return "$0/s" end
+        local res
+        if num >= 1e33 then res = string.format("$%.2fDe", num / 1e33):gsub("%.00De", "De")
+        elseif num >= 1e30 then res = string.format("$%.2fNo", num / 1e30):gsub("%.00No", "No")
+        elseif num >= 1e27 then res = string.format("$%.2fOc", num / 1e27):gsub("%.00Oc", "Oc")
+        elseif num >= 1e24 then res = string.format("$%.2fSp", num / 1e24):gsub("%.00Sp", "Sp")
+        elseif num >= 1e21 then res = string.format("$%.2fSx", num / 1e21):gsub("%.00Sx", "Sx")
+        elseif num >= 1e18 then res = string.format("$%.2fQn", num / 1e18):gsub("%.00Qn", "Qn")
+        elseif num >= 1e15 then res = string.format("$%.2fQd", num / 1e15):gsub("%.00Qd", "Qd")
+        elseif num >= 1e12 then res = string.format("$%.2fT", num / 1e12):gsub("%.00T", "T")
+        elseif num >= 1e9 then res = string.format("$%.2fB", num / 1e9):gsub("%.00B", "B")
+        elseif num >= 1e6 then res = string.format("$%.2fM", num / 1e6):gsub("%.00M", "M")
+        elseif num >= 1e3 then res = string.format("$%.2fK", num / 1e3):gsub("%.00K", "K")
+        else
+            res = (num == math.floor(num)) and ("$" .. tostring(math.floor(num))) or string.format("$%.2f", num)
+        end
+        return res .. "/s"
     end
 
-    local function parsearNumeroDecimal(texto)
-        if type(texto) == "number" then return texto end
-        local limpio = limpiarRichText(texto):gsub(",", ".")
-        local numStr = string.match(limpio, "(%d+%.?%d*)")
-        return tonumber(numStr) or 0
-    end
-
-    local function esCampoKg(nombreCampo)
-        local n = string.lower(tostring(nombreCampo or ""))
-        if n == "" or string.find(n, "max", 1, true) then return false end
-        return n == "kg"
-            or string.find(n, "kg", 1, true) ~= nil
-            or string.find(n, "weight", 1, true) ~= nil
-            or string.find(n, "mass", 1, true) ~= nil
-            or string.find(n, "peso", 1, true) ~= nil
-    end
-
-    local function esCampoMult(nombreCampo)
-        local n = string.lower(tostring(nombreCampo or ""))
-        if n == "" then return false end
-        return string.find(n, "mult", 1, true) ~= nil
-            or string.find(n, "boost", 1, true) ~= nil
-            or string.find(n, "factor", 1, true) ~= nil
-    end
-
-    local function esTextoDeKg(limpio)
-        local low = string.lower(limpio)
-        if string.find(low, "kg", 1, true) then return true end
-        if string.find(low, "weight", 1, true) or string.find(low, "peso", 1, true) then return true end
-        if string.match(limpio, "^[%d%.,]+$") then return true end
-        return false
-    end
-
-    local function esNombreHuevoOPetValido(texto)
-        local limpio = limpiarRichText(texto)
-        if limpio == "" or #limpio < 2 or #limpio > 46 then
-            return false
+    local function calcularPrecio37_60(kg, baseRate, baseKg, mutMult, ignoreSizeMult)
+        if not (kg and kg > 0 and baseRate and baseRate > 0 and baseKg and baseKg > 0) then
+            return 0, 1, 0
         end
-        if not string.match(limpio, "%a%a") then
-            return false
-        end
-        if string.find(limpio, "%$", 1, true)
-            or string.find(limpio, "/s", 1, true)
-            or string.find(limpio, "%", 1, true)
-            or string.match(limpio, "^[xX]?%s*[%d%.,]+%s*[xXkKgG]*$")
-            or string.match(limpio, "[%d%.,]+%s*[kK][gG]") then
-            return false
-        end
-        local lower = string.lower(limpio)
-        if lower == "kg" or lower == "egg" or lower == "huevo" then
-            return false
-        end
-        for _, bad in ipairs(PALABRAS_NO_SON_NOMBRE) do
-            if lower == bad or string.find(lower, "chance", 1, true) or string.find(lower, "unlock", 1, true) then
-                return false
-            end
-        end
-        return true
-    end
-
-    local function analizarHuevoCompleto(entidadMundo, guiHuevo, nombreSugerido)
-        local mejorKgNum = 0
-        local fuenteKg = "BillboardGui"
-        local mejorMultNum = 1
-        local mejorMultTxt = nil
-        local textosLeidos = {}
-        local candidatosNombre = {}
-
-        local tieneEtiquetaUnidadKg = false
-        local numerosSueltosEnGui = {}
-
-        local function registrarKg(val, fuente)
-            local num = tonumber(val)
-            if num and num > 0 and num < 1000000 and num > mejorKgNum then
-                mejorKgNum = num
-                fuenteKg = fuente
-            end
-        end
-
-        local function registrarMult(mTxt, mVal)
-            local n = tonumber(mVal) or (mTxt and tonumber(string.match(mTxt, "([%d%.]+)")))
-            if n and n > 1 and n < 10000 and n >= mejorMultNum then
-                mejorMultNum = n
-                mejorMultTxt = mTxt or (string.format("X%.2f", n):gsub("%.00$", ""))
-            end
-        end
-
-        local function procesarTextoLabel(txt, nombreLabel)
-            local limpio = limpiarRichText(txt)
-            if limpio == "" then return end
-            table.insert(textosLeidos, limpio)
-
-            -- 1. Detectar multiplicador (X2.5, 3x, etc.)
-            local padded = " " .. limpio .. " "
-            local m1 = string.match(padded, "[^%a][xX]%s*(%d+%.?%d*)")
-            local m2 = string.match(padded, "(%d+%.?%d*)%s*[xX][^%a]")
-            local mNum = tonumber(m1 or m2)
-            if mNum and mNum > 1 and mNum < 10000 then
-                registrarMult(string.format("X%.2f", mNum):gsub("%.00$", ""), mNum)
-            end
-
-            -- 2. Detectar KG explícito en el texto (ej: "14.85 kg", "14,85kg", "Weight: 14.85")
-            local kgStr = string.match(limpio, "([%d%.,]+)%s*[kK][gG]")
-            if kgStr then
-                local val = tonumber((kgStr:gsub(",", "."))) or 0
-                registrarKg(val, "CartelKG")
-            elseif string.find(string.lower(limpio), "weight", 1, true) or string.find(string.lower(limpio), "peso", 1, true) then
-                local val = parsearNumeroDecimal(limpio)
-                registrarKg(val, "CartelWeight")
-            elseif esCampoKg(nombreLabel) then
-                local val = parsearNumeroDecimal(limpio)
-                registrarKg(val, "LabelKG")
-            end
-
-            -- 3. Detectar etiquetas partidas ("14.85" en un label y "kg" en otro label)
-            local low = string.lower(limpio)
-            if low == "kg" or low == "(kg)" then
-                tieneEtiquetaUnidadKg = true
-            elseif string.match(limpio, "^[%d%.,]+$") then
-                local val = tonumber((limpio:gsub(",", "."))) or 0
-                if val > 0 and val < 100000 then
-                    table.insert(numerosSueltosEnGui, val)
-                end
-            end
-
-            -- 4. Recolectar posible nombre de huevo / pet
-            if not esTextoDeKg(limpio) and esNombreHuevoOPetValido(limpio) then
-                table.insert(candidatosNombre, limpio)
-            end
-        end
-
-        local function inspeccionarInstancia(inst, recorrerDescendientes)
-            if not inst then return end
-
-            -- Revisar Attributes
-            local okAttr, attrs = pcall(function() return inst:GetAttributes() end)
-            if okAttr and type(attrs) == "table" then
-                for k, v in pairs(attrs) do
-                    if esCampoKg(k) then
-                        local num = tonumber(v) or parsearNumeroDecimal(v)
-                        registrarKg(num, "Atributo:" .. tostring(k))
-                    elseif esCampoMult(k) then
-                        local num = tonumber(v) or parsearNumeroDecimal(v)
-                        if num and num > 1 then
-                            registrarMult(nil, num)
-                        end
-                    elseif (string.lower(tostring(k)) == "petname" or string.lower(tostring(k)) == "eggname" or string.lower(tostring(k)) == "displayname") and type(v) == "string" then
-                        local cleanAttr = limpiarRichText(v)
-                        if esNombreHuevoOPetValido(cleanAttr) then
-                            table.insert(candidatosNombre, 1, cleanAttr)
-                        end
-                    end
-                end
-            end
-
-            local lista = recorrerDescendientes and inst:GetDescendants() or inst:GetChildren()
-            for _, child in ipairs(lista) do
-                if child:IsA("TextLabel") or child:IsA("TextButton") or child:IsA("TextBox") then
-                    if child.Text ~= "" then
-                        procesarTextoLabel(child.Text, child.Name)
-                    end
-                elseif child:IsA("ValueBase") then
-                    if esCampoKg(child.Name) then
-                        local num = tonumber(child.Value) or parsearNumeroDecimal(child.Value)
-                        registrarKg(num, "Value:" .. child.Name)
-                    elseif esCampoMult(child.Name) then
-                        local num = tonumber(child.Value) or parsearNumeroDecimal(child.Value)
-                        if num and num > 1 then
-                            registrarMult(nil, num)
-                        end
-                    elseif child:IsA("StringValue") and (string.lower(child.Name) == "petname" or string.lower(child.Name) == "eggname") then
-                        local cleanVal = limpiarRichText(child.Value)
-                        if esNombreHuevoOPetValido(cleanVal) then
-                            table.insert(candidatosNombre, 1, cleanVal)
-                        end
-                    end
-                end
-            end
-        end
-
-        if guiHuevo then
-            inspeccionarInstancia(guiHuevo, true)
-        end
-
-        if entidadMundo and entidadMundo ~= workspace then
-            inspeccionarInstancia(entidadMundo, true)
-        end
-
-        -- Si había una etiqueta "kg" separada de un número suelto en el mismo BillboardGui
-        if mejorKgNum == 0 and tieneEtiquetaUnidadKg and #numerosSueltosEnGui > 0 then
-            for _, n in ipairs(numerosSueltosEnGui) do
-                registrarKg(n, "CartelDivididoKG")
-            end
-        end
-
-        local nombreFinal = nombreSugerido
-        if (not nombreFinal or not esNombreHuevoOPetValido(nombreFinal)) and #candidatosNombre > 0 then
-            nombreFinal = candidatosNombre[1]
-        end
-        if (not nombreFinal or nombreFinal == "") and entidadMundo then
-            local cleanModelName = limpiarRichText(entidadMundo.Name)
-            if esNombreHuevoOPetValido(cleanModelName) then
-                nombreFinal = cleanModelName
+        local ratio = kg / baseKg
+        local weightMult = 1
+        if not ignoreSizeMult then
+            if ratio <= 125 then
+                weightMult = ratio ^ (37 / 60)
             else
-                nombreFinal = "Huevo (" .. cleanModelName .. ")"
+                weightMult = (ratio ^ (2 / 5)) * (125 ^ (13 / 60))
             end
         end
-
-        local kgTxt, kgVal = formatearKgExacto(mejorKgNum)
-        local rawResumen = table.concat(textosLeidos, " | ")
-        if #rawResumen > 130 then
-            rawResumen = string.sub(rawResumen, 1, 127) .. "..."
-        end
-
-        return (nombreFinal or "Huevo"), kgTxt, kgVal, (mejorMultTxt or "X1.00"), mejorMultNum, fuenteKg, rawResumen
+        local rateFinal = baseRate * weightMult * (mutMult or 1)
+        return rateFinal, weightMult, ratio
     end
 
-    local function coincideFiltroNombre(texto, keywordsLower)
-        local limpio = limpiarRichText(texto)
-        if limpio == "" then return nil end
-        local lower = string.lower(limpio)
-        for _, kw in ipairs(keywordsLower) do
-            if lower == kw then
-                return kw
-            end
-            local padded = " " .. lower .. " "
-            local kwPad = " " .. kw .. " "
-            if string.find(padded, kwPad, 1, true) then
-                return kw
-            end
-        end
-        return nil
+    local function requireSeguro(mod)
+        if not mod or not mod:IsA("ModuleScript") or type(require) ~= "function" then return nil end
+        local ok, res = pcall(require, mod)
+        return ok and res or nil
     end
 
-    local function obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
-        local gui = guiPadre
-        if not gui and obj then
-            gui = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-        end
+    -- Base de datos cargada desde ReplicatedStorage (tras game.Loaded)
+    local dbInicializada = false
+    local dbAssets = {}
+    local mutacionesMap = {
+        silver = "Silver",
+        golden = "Golden",
+        gold = "Golden",
+        rainbow = "Rainbow",
+        aurora = "Aurora",
+        frostbite = "Frostbite",
+        parasite = "Parasite",
+        candycane = "Candycane",
+        maple = "Maple",
+        wanted = "Wanted",
+        arctic = "Arctic",
+        scrambled = "Scrambled",
+        fractured = "Fractured",
+        nitro = "Nitro",
+        spectral = "Spectral",
+        thunderous = "Thunderous",
+        enchanted = "Enchanted",
+        abducted = "Abducted",
+        blacklisted = "Blacklisted",
+        darkmatter = "Dark Matter",
+        ["dark matter"] = "Dark Matter",
+        musical = "Musical",
+        spiritbloom = "Spirit Bloom",
+        ["spirit bloom"] = "Spirit Bloom",
+        bloom = "Bloom"
+    }
+    local mutacionMultiplicadores = {
+        silver = 1.2,
+        golden = 2.5,
+        gold = 2.5,
+        rainbow = 3.5,
+        aurora = 3.2,
+        frostbite = 3.0,
+        parasite = 3.0,
+        candycane = 3.0,
+        maple = 2.9,
+        wanted = 2.9,
+        arctic = 2.8,
+        scrambled = 2.75,
+        fractured = 2.75,
+        nitro = 2.75,
+        spectral = 2.75,
+        thunderous = 2.75,
+        enchanted = 2.75,
+        abducted = 2.5,
+        blacklisted = 2.5,
+        darkmatter = 2.5,
+        ["dark matter"] = 2.5,
+        musical = 2.5,
+        spiritbloom = 2.5,
+        ["spirit bloom"] = 2.5,
+        bloom = 1.25
+    }
+    local eggRecordsMod = nil
+    local slotIdentityMod = nil
+    local areaEggsCtrl = nil
+    local areaDropGuiCtrl = nil
+    local funcionCalculoRateNativa = nil
 
-        if gui then
-            if not gui.Enabled then return nil, nil end
-            local target = adorneeOverride or gui.Adornee or gui.Parent
-            if not target or not target:IsDescendantOf(workspace) then return nil, nil end
-            if esObjetivoNoValido(target) then return nil, nil end
+    local function inicializarBaseDatosJuego()
+        if dbInicializada then return end
+        dbInicializada = true
 
-            local modelo = target:IsA("Model") and target or target:FindFirstAncestorOfClass("Model")
-            if modelo == workspace then modelo = nil end
-            local entidad = modelo or target
-            if esObjetivoNoValido(entidad) then return nil, nil end
-            return entidad, gui
-        end
-
-        if obj and (obj:IsA("Model") or obj:IsA("BasePart")) and obj ~= workspace then
-            local modelo = obj:IsA("Model") and obj or obj:FindFirstAncestorOfClass("Model")
-            if modelo == workspace then modelo = nil end
-            local entidad = modelo or obj
-            if esObjetivoNoValido(entidad) then return nil, nil end
-            local bb = entidad:FindFirstChildWhichIsA("BillboardGui", true) or entidad:FindFirstChildWhichIsA("SurfaceGui", true)
-            return entidad, bb
-        end
-
-        return nil, nil
-    end
-
-    function SCANNER.escanearMapaSilencioso(orden)
-        local encontrados = {}
-        local yaRegistrados = setmetatable({}, { __mode = "k" })
-        local anyPetMode = (orden.anyPet == true or string.upper(tostring(orden.pet or "")) == "ANY")
-        local keywordsLower = {}
-        if type(orden.keywords) == "table" then
-            for _, k in ipairs(orden.keywords) do
-                local s = string.lower(tostring(k))
-                if s ~= "" then table.insert(keywordsLower, s) end
+        local function registrarMutacion(nombre, mult)
+            if type(nombre) ~= "string" or nombre == "" then return end
+            local kl = string.lower(limpiarTexto(nombre))
+            local klSinEsp = kl:gsub("[%s_%-]", "")
+            if kl == "normal" or kl == "none" or kl == "default" then return end
+            mutacionesMap[kl] = nombre
+            if klSinEsp ~= "" then mutacionesMap[klSinEsp] = nombre end
+            local m = tonumber(mult)
+            if m and m > 0 then
+                mutacionMultiplicadores[kl] = m
+                if klSinEsp ~= "" then mutacionMultiplicadores[klSinEsp] = m end
             end
         end
-        local minKg = tonumber(orden.minKg) or 0
-        local minMult = tonumber(orden.minMult) or 0
 
-        local function evaluarEntidad(entidad, guiHuevo, nombreSugerido)
-            if not entidad or yaRegistrados[entidad] then return end
-
-            local nombreHuevo, kgTxt, kgVal, multTxt, multNum, fuenteKg, rawTexto = analizarHuevoCompleto(
-                entidad,
-                guiHuevo,
-                nombreSugerido
-            )
-
-            -- Si estamos en modo Universal (ANY), exigimos que el huevo tenga KG > 0
-            if anyPetMode and kgVal <= 0 then
-                return
-            end
-
-            -- Si hay filtro de nombre específico, comprobamos que coincida con el nombre del huevo/pet o modelo
-            if not anyPetMode and #keywordsLower > 0 then
-                local matchNombre = coincideFiltroNombre(nombreHuevo, keywordsLower)
-                    or coincideFiltroNombre(entidad.Name, keywordsLower)
-                    or coincideFiltroNombre(rawTexto, keywordsLower)
-                if not matchNombre then
-                    return
-                end
-            end
-
-            -- Filtro de Peso mínimo en Kg
-            if minKg > 0 and kgVal < minKg then
-                return
-            end
-
-            -- Filtro de Multiplicador mínimo
-            if minMult > 0 and multNum < minMult then
-                return
-            end
-
-            yaRegistrados[entidad] = true
-            table.insert(encontrados, {
-                pet = nombreHuevo,
-                kg = kgTxt ~= "" and kgTxt or "0",
-                kgNum = kgVal,
-                multiplicador = multTxt,
-                fuente = fuenteKg,
-                ruta = entidad:GetFullName(),
-                rawTexto = rawTexto,
-                detalle = orden.zona
-            })
-        end
-
-        local function evaluarObjeto(obj, adorneeOverride)
-            if not obj or obj:IsA("Terrain") or obj:IsA("Camera") then return end
-
-            local esCandidato = false
-            local nombreSugerido = nil
-
-            if obj:IsA("TextLabel") or obj:IsA("TextButton") then
-                if obj.Text ~= "" then
-                    local limpio = limpiarRichText(obj.Text)
-                    if string.find(string.lower(limpio), "kg", 1, true)
-                        or string.find(string.lower(limpio), "weight", 1, true)
-                        or esCampoKg(obj.Name) then
-                        esCandidato = true
-                    elseif not anyPetMode and coincideFiltroNombre(limpio, keywordsLower) then
-                        esCandidato = true
-                        nombreSugerido = limpio
-                    end
-                end
-            elseif obj:IsA("ValueBase") and esCampoKg(obj.Name) then
-                esCandidato = true
-            elseif obj:IsA("Model") or obj:IsA("BasePart") then
-                local okA, attrs = pcall(function() return obj:GetAttributes() end)
-                if okA and type(attrs) == "table" then
-                    for k, _ in pairs(attrs) do
-                        if esCampoKg(k) then
-                            esCandidato = true
+        local mutFolder = ReplicatedStorage:FindFirstChild("Mutations")
+        if mutFolder then
+            for _, m in ipairs(mutFolder:GetChildren()) do
+                local multAttr = m:GetAttribute("Multiplier") or m:GetAttribute("EarningMultiplier") or m:GetAttribute("RateMultiplier") or m:GetAttribute("CashMultiplier")
+                if not multAttr then
+                    for _, ch in ipairs(m:GetDescendants()) do
+                        if (ch:IsA("NumberValue") or ch:IsA("IntValue")) and ch.Value > 0 and ch.Value <= 100 then
+                            multAttr = ch.Value
                             break
                         end
                     end
                 end
-                if not esCandidato and not anyPetMode and coincideFiltroNombre(obj.Name, keywordsLower) then
-                    esCandidato = true
-                    nombreSugerido = obj.Name
-                end
+                registrarMutacion(m.Name, multAttr)
             end
-
-            if not esCandidato then return end
-
-            local guiPadre = obj:FindFirstAncestorWhichIsA("BillboardGui") or obj:FindFirstAncestorWhichIsA("SurfaceGui")
-            local entidad, guiHuevo = obtenerEntidadHuevoValida(obj, guiPadre, adorneeOverride)
-            if not entidad then return end
-
-            evaluarEntidad(entidad, guiHuevo, nombreSugerido)
         end
 
-        local function barridoCompleto()
-            for _, obj in ipairs(workspace:GetDescendants()) do
-                pcall(evaluarObjeto, obj, nil)
-            end
+        local dataFolder = ReplicatedStorage:FindFirstChild("Data") or ReplicatedStorage:WaitForChild("Data", 4)
+        local sharedFolder = ReplicatedStorage:FindFirstChild("Shared") or ReplicatedStorage:WaitForChild("Shared", 4)
 
-            local plr = Players.LocalPlayer
-            local pg = plr and plr:FindFirstChild("PlayerGui")
-            if pg then
-                for _, gui in ipairs(pg:GetDescendants()) do
-                    if (gui:IsA("BillboardGui") or gui:IsA("SurfaceGui"))
-                        and gui.Enabled
-                        and gui.Adornee
-                        and gui.Adornee:IsDescendantOf(workspace) then
-                        for _, desc in ipairs(gui:GetDescendants()) do
-                            pcall(evaluarObjeto, desc, gui.Adornee)
+        local function escanearModulosMutaciones(carpeta)
+            if not carpeta then return end
+            for _, desc in ipairs(carpeta:GetDescendants()) do
+                if desc:IsA("ModuleScript") and (string.find(string.lower(desc.Name), "mutat", 1, true) or string.find(string.lower(desc.Name), "trait", 1, true)) then
+                    local modMut = requireSeguro(desc)
+                    if type(modMut) == "table" then
+                        local dir = type(modMut.Directory) == "table" and modMut.Directory or modMut
+                        for k, info in pairs(dir) do
+                            if type(info) == "table" then
+                                local mName = tostring(info._id or info.DisplayName or k)
+                                local mVal = info.Multiplier or info.EarningMultiplier or info.RateMultiplier or info.CashMultiplier or info.IncomeMultiplier or info.Value
+                                registrarMutacion(mName, mVal)
+                            elseif type(info) == "number" then
+                                registrarMutacion(tostring(k), info)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        escanearModulosMutaciones(dataFolder)
+        escanearModulosMutaciones(sharedFolder)
+
+        local function registrarAsset(clave, reg)
+            local n = normalizar(clave)
+            if n == "" then return end
+            dbAssets[n] = reg
+            local sinEgg = n:gsub("%s+egg$", "")
+            if sinEgg ~= "" and not dbAssets[sinEgg] then
+                dbAssets[sinEgg] = reg
+            end
+        end
+
+        local assetsMod = requireSeguro(dataFolder and dataFolder:FindFirstChild("Assets"))
+        if type(assetsMod) == "table" and type(assetsMod.Directory) == "table" then
+            for k, info in pairs(assetsMod.Directory) do
+                if type(info) == "table" then
+                    local idReal = tostring(info._id or k)
+                    local display = tostring(info.DisplayName or idReal)
+                    local rate = tonumber(info.EarningRate) or 0
+                    local eggTabla = type(info.Egg) == "table" and info.Egg or {}
+                    local eggWeightKg = tonumber(eggTabla.WeightKg) or 0
+                    local ignoreSizeMult = eggTabla.IgnoreSizeGrowthMultiplier == true
+                    local eggName = eggTabla.DisplayName and tostring(eggTabla.DisplayName) or ""
+                    local eggModel = eggTabla.ModelName and tostring(eggTabla.ModelName) or ""
+
+                    local reg = {
+                        id = idReal,
+                        displayName = display,
+                        eggName = eggName,
+                        earningRate = rate,
+                        baseWeightKg = eggWeightKg,
+                        ignoreSizeMult = ignoreSizeMult
+                    }
+                    registrarAsset(idReal, reg)
+                    registrarAsset(display, reg)
+                    if eggName ~= "" then registrarAsset(eggName, reg) end
+                    if eggModel ~= "" then registrarAsset(eggModel, reg) end
+                end
+            end
+        end
+
+        eggRecordsMod = requireSeguro(sharedFolder and sharedFolder:FindFirstChild("EggRecords", true))
+        slotIdentityMod = requireSeguro(sharedFolder and sharedFolder:FindFirstChild("AreaEggSlotIdentity", true))
+
+        local ctrlFolder = ReplicatedStorage:FindFirstChild("Ctrl") or ReplicatedStorage:FindFirstChild("Controllers")
+        areaEggsCtrl = requireSeguro(ctrlFolder and ctrlFolder:FindFirstChild("AreaEggsController", true))
+        areaDropGuiCtrl = requireSeguro(ctrlFolder and ctrlFolder:FindFirstChild("AreaEggDropGuiController", true))
+
+        if sharedFolder then
+            for _, desc in ipairs(sharedFolder:GetDescendants()) do
+                if desc:IsA("ModuleScript") then
+                    local m = requireSeguro(desc)
+                    if type(m) == "table" then
+                        for fnName, fnVal in pairs(m) do
+                            if type(fnVal) == "function" then
+                                local fl = string.lower(tostring(fnName))
+                                if fl == "earningrate" or fl == "getearningrate" or fl == "calculateearningrate" or fl == "ratepersecond" then
+                                    funcionCalculoRateNativa = fnVal
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+                if funcionCalculoRateNativa then break end
+            end
+        end
+    end
+
+    local function estaHuevoVisibleEnMapa(slot, srvRec)
+        if not slot or not slot.Parent then return false end
+
+        if type(srvRec) == "table" then
+            local st = srvRec.State or srvRec.state
+            if type(st) == "string" then
+                local stl = string.lower(st)
+                if stl == "claimed" or stl == "empty" or stl == "none" or stl == "despawned" or stl == "carried" or stl == "guardcarried" then
+                    return false
+                end
+            end
+            if srvRec.Active == false or srvRec.Visible == false or srvRec.Spawned == false then
+                return false
+            end
+        end
+
+        for _, desc in ipairs(slot:GetDescendants()) do
+            if desc:IsA("BasePart") and string.lower(desc.Name) ~= "hitbox" then
+                if desc.Transparency < 0.92 then
+                    local y = desc.Position.Y
+                    if y > -250 and y < 3500 then
+                        return true
+                    end
+                end
+            end
+        end
+
+        return false
+    end
+
+    local cacheTablaRegistros = nil
+    local ultimoIntentoBusqueda = 0
+
+    local function resolverSlotDesdeClave(clave, slotsPorId)
+        if type(clave) ~= "string" then return nil end
+        if slotsPorId[clave] then return slotsPorId[clave] end
+        local suf = string.match(clave, ":(.+)$")
+        if suf and slotsPorId[suf] then return slotsPorId[suf] end
+        return nil
+    end
+
+    local function limpiarNombreBaseDeTexto(txt, regAsset)
+        local low = string.lower(limpiarTexto(txt))
+        if regAsset then
+            local candidatos = { regAsset.displayName, regAsset.id, regAsset.eggName }
+            for _, c in ipairs(candidatos) do
+                if type(c) == "string" and c ~= "" then
+                    local cl = string.lower(limpiarTexto(c))
+                    local sinEgg = cl:gsub("%s+egg$", "")
+                    if cl ~= "" then
+                        low = low:gsub(cl:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"), " ")
+                    end
+                    if sinEgg ~= "" then
+                        low = low:gsub(sinEgg:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1"), " ")
+                    end
+                end
+            end
+        end
+        return (low:gsub("%s+", " "):match("^%s*(.-)%s*$")) or ""
+    end
+
+    local function detectarMutacionesEnTexto(txt, regAsset, destino)
+        if type(txt) ~= "string" or txt == "" then return end
+        local limpio = limpiarNombreBaseDeTexto(txt, regAsset)
+        if limpio == "" then return end
+        local pad = " " .. limpio:gsub("[_%-%./\\|!%?:;,'\"#%[%]%(%)]", " "):gsub("%s+", " ") .. " "
+
+        for kMut, nomMut in pairs(mutacionesMap) do
+            if string.find(kMut, " ", 1, true) or #kMut >= 4 then
+                if string.find(pad, " " .. kMut .. " ", 1, true) then
+                    destino[string.lower(nomMut):gsub("[%s_%-]", "")] = nomMut
+                end
+            end
+        end
+    end
+
+    local function agregarMutacionNombre(nombreRaw, destino)
+        if type(nombreRaw) ~= "string" or nombreRaw == "" then return end
+        local kl = string.lower(limpiarTexto(nombreRaw))
+        local klSinEsp = kl:gsub("[%s_%-]", "")
+        if kl == "" or kl == "normal" or kl == "none" or kl == "default" then return end
+        local canon = mutacionesMap[kl] or mutacionesMap[klSinEsp] or limpiarTexto(nombreRaw)
+        destino[string.lower(canon):gsub("[%s_%-]", "")] = canon
+    end
+
+    local function extraerDatosRecord(tbl, regAsset, visitados, prof)
+        if type(tbl) ~= "table" or (prof or 0) > 3 then return nil end
+        visitados = visitados or {}
+        if visitados[tbl] then return nil end
+        visitados[tbl] = true
+
+        local res = {
+            rate = nil,
+            weight = nil,
+            mult = nil,
+            mutSet = {},
+            mutMult = nil,
+            sellPrice = nil
+        }
+
+        local baseW = regAsset and regAsset.baseWeightKg or 0
+        local baseR = regAsset and regAsset.earningRate or 0
+
+        if type(eggRecordsMod) == "table" then
+            if type(eggRecordsMod.WeightLabel) == "function" then
+                local okW, wLbl = pcall(eggRecordsMod.WeightLabel, tbl)
+                if okW and wLbl then
+                    local wNum = textoANumero(wLbl, true)
+                    if wNum > 0 then res.weight = wNum end
+                end
+            end
+            if type(eggRecordsMod.DisplayNameWithWeight) == "function" then
+                local okDW, dwTxt = pcall(eggRecordsMod.DisplayNameWithWeight, tbl)
+                if okDW and type(dwTxt) == "string" and dwTxt ~= "" then
+                    if not res.weight then
+                        local wStr = string.match(dwTxt, "%(([%d%.,]+)%s*[kK][gG]%)")
+                        if wStr then
+                            local wNum = textoANumero(wStr, true)
+                            if wNum > 0 then res.weight = wNum end
+                        end
+                    end
+                    detectarMutacionesEnTexto(dwTxt, regAsset, res.mutSet)
+                end
+            end
+            if type(eggRecordsMod.DisplayName) == "function" then
+                local okD, dTxt = pcall(eggRecordsMod.DisplayName, tbl)
+                if okD and type(dTxt) == "string" and dTxt ~= "" then
+                    detectarMutacionesEnTexto(dTxt, regAsset, res.mutSet)
+                end
+            end
+            if type(eggRecordsMod.SellPrice) == "function" then
+                local okS, sVal = pcall(eggRecordsMod.SellPrice, tbl)
+                if okS and tonumber(sVal) and tonumber(sVal) > 0 then
+                    res.sellPrice = tonumber(sVal)
+                end
+            end
+        end
+
+        if type(funcionCalculoRateNativa) == "function" then
+            local okR, rVal = pcall(funcionCalculoRateNativa, tbl)
+            if okR and tonumber(rVal) and tonumber(rVal) > 0 then
+                res.rate = tonumber(rVal)
+            end
+        end
+
+        for k, v in pairs(tbl) do
+            local kl = string.lower(tostring(k))
+            if type(v) == "number" and v > 0 then
+                if kl == "earningrate" or kl == "rate" or kl == "cashpersecond" or kl == "income" or kl == "dps" then
+                    res.rate = res.rate or v
+                elseif kl == "weightkg" or kl == "weight" or kl == "mass" or kl == "kg" then
+                    res.weight = res.weight or v
+                elseif kl == "weightmultiplier" or kl == "sizemultiplier" or kl == "multiplier" or kl == "scale" then
+                    res.mult = res.mult or v
+                elseif kl == "mutationmultiplier" or kl == "mutmultiplier" then
+                    res.mutMult = res.mutMult or v
+                end
+            elseif type(v) == "string" and v ~= "" then
+                local vl = string.lower(v)
+                local vlSinEsp = vl:gsub("[%s_%-]", "")
+                if (kl == "mutation" or kl == "mut" or kl == "variant" or kl == "mutationid" or kl == "trait" or kl == "colorvariant")
+                    and vl ~= "normal" and vl ~= "none" and vl ~= "default" then
+                    agregarMutacionNombre(v, res.mutSet)
+                elseif (mutacionesMap[vl] or mutacionesMap[vlSinEsp]) and kl ~= "id" and kl ~= "_id" and kl ~= "name" and kl ~= "assetid" and kl ~= "displayname" and kl ~= "eggname" and kl ~= "modelname" and kl ~= "ug_replay_baked_id" then
+                    agregarMutacionNombre(v, res.mutSet)
+                end
+            elseif type(v) == "boolean" and v == true then
+                local klSinEsp = kl:gsub("[%s_%-]", "")
+                if mutacionesMap[kl] or mutacionesMap[klSinEsp] then
+                    agregarMutacionNombre(tostring(k), res.mutSet)
+                end
+            elseif type(v) == "table" then
+                if kl == "mutations" or kl == "traits" or kl == "variants" or kl == "appliedmutations" then
+                    for mk, mv in pairs(v) do
+                        if type(mv) == "string" then
+                            agregarMutacionNombre(mv, res.mutSet)
+                        elseif type(mk) == "string" and mv == true then
+                            agregarMutacionNombre(mk, res.mutSet)
+                        end
+                    end
+                end
+
+                local sub = extraerDatosRecord(v, regAsset, visitados, (prof or 0) + 1)
+                if sub then
+                    res.rate = res.rate or sub.rate
+                    res.weight = res.weight or sub.weight
+                    res.mult = res.mult or sub.mult
+                    res.mutMult = res.mutMult or sub.mutMult
+                    res.sellPrice = res.sellPrice or sub.sellPrice
+                    for mk, mv in pairs(sub.mutSet) do
+                        res.mutSet[mk] = mv
+                    end
+                end
+            end
+        end
+
+        if not res.weight then
+            for idx = 1, 8 do
+                local val = tbl[idx]
+                if type(val) == "number" and val > 0 and baseW > 0 then
+                    if val >= (baseW * 0.25) and val <= (baseW * 25) and val ~= baseR then
+                        res.weight = val
+                        break
+                    end
+                elseif type(val) == "string" then
+                    local vl = string.lower(val)
+                    local vlSinEsp = vl:gsub("[%s_%-]", "")
+                    if mutacionesMap[vl] or mutacionesMap[vlSinEsp] then
+                        agregarMutacionNombre(val, res.mutSet)
+                    end
+                end
+            end
+        end
+
+        if res.weight and baseW > 0 and (res.weight < baseW * 0.1 or res.weight > baseW * 250) then
+            res.weight = nil
+        end
+
+        res.tieneMutaciones = next(res.mutSet) ~= nil
+        return res
+    end
+
+    local function puntuarTablaDeRegistros(tbl, slotsPorId)
+        if type(tbl) ~= "table" then return 0 end
+        local score = 0
+        local revisados = 0
+
+        for k, v in pairs(tbl) do
+            local slotObj = resolverSlotDesdeClave(k, slotsPorId)
+            if slotObj and type(v) == "table" then
+                revisados = revisados + 1
+                local baked = slotObj:GetAttribute("UG_REPLAY_BAKED_ID")
+                local norm = type(baked) == "string" and normalizar(baked:gsub("^EggModels/", "")) or ""
+                local reg = dbAssets[norm] or dbAssets[norm:gsub("%s+egg$", "")]
+                local d = extraerDatosRecord(v, reg)
+                if d and (d.weight or d.rate or d.tieneMutaciones or d.sellPrice) then
+                    score = score + 10
+                end
+                if revisados >= 25 then break end
+            end
+        end
+
+        return score
+    end
+
+    local function buscarMejorTablaRegistros(slotsPorId)
+        local candidatos = {}
+        local vistosTbl = {}
+
+        local function agregarCandidato(tbl)
+            if type(tbl) ~= "table" or vistosTbl[tbl] then return end
+            vistosTbl[tbl] = true
+            local sc = puntuarTablaDeRegistros(tbl, slotsPorId)
+            if sc > 0 then
+                table.insert(candidatos, { tbl = tbl, score = sc })
+            end
+        end
+
+        local getUpFn = (type(debug) == "table" and debug.getupvalues) or getupvalues
+        local visitadosFn = {}
+        local function inspeccionarFn(fn, nivel)
+            if type(fn) ~= "function" or visitadosFn[fn] or (nivel or 0) > 3 then return end
+            visitadosFn[fn] = true
+            local ok, ups = pcall(getUpFn, fn)
+            if not ok or type(ups) ~= "table" then return end
+            for _, val in pairs(ups) do
+                if type(val) == "table" then
+                    agregarCandidato(val)
+                elseif type(val) == "function" then
+                    inspeccionarFn(val, (nivel or 0) + 1)
+                end
+            end
+        end
+
+        if type(getUpFn) == "function" then
+            for _, mod in ipairs({ areaEggsCtrl, areaDropGuiCtrl }) do
+                if type(mod) == "table" then
+                    for _, fn in pairs(mod) do
+                        if type(fn) == "function" then
+                            inspeccionarFn(fn, 0)
                         end
                     end
                 end
             end
         end
 
-        barridoCompleto()
-
-        if #encontrados == 0 then
-            local connWs = workspace.DescendantAdded:Connect(function(obj)
-                pcall(evaluarObjeto, obj, nil)
-            end)
-            local inicio = os.clock()
-            local ultimoRebarrido = inicio
-            while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #encontrados == 0 and RUNTIME.ejecucionActiva do
-                task.wait(0.25)
-                if (os.clock() - ultimoRebarrido) >= 0.7 then
-                    ultimoRebarrido = os.clock()
-                    barridoCompleto()
+        if #candidatos == 0 and type(getgc) == "function" then
+            local okGc, gcList = pcall(getgc, true)
+            if okGc and type(gcList) == "table" then
+                for i = 1, #gcList do
+                    agregarCandidato(gcList[i])
                 end
             end
-            pcall(function() connWs:Disconnect() end)
         end
 
-        return encontrados
+        table.sort(candidatos, function(a, b)
+            return a.score > b.score
+        end)
+
+        return candidatos[1] and candidatos[1].tbl or nil
+    end
+
+    local function obtenerRegistrosVivosInstantaneo(slotsPorId, forzarBusqueda)
+        local registrosPorSlot = {}
+        local totalEncontrados = 0
+
+        local function mapear(tbl)
+            if type(tbl) ~= "table" then return 0 end
+            local c = 0
+            for k, v in pairs(tbl) do
+                local slotObj = resolverSlotDesdeClave(k, slotsPorId)
+                if slotObj and type(v) == "table" then
+                    registrosPorSlot[slotObj] = v
+                    c = c + 1
+                end
+            end
+            return c
+        end
+
+        if type(cacheTablaRegistros) == "table" then
+            totalEncontrados = mapear(cacheTablaRegistros)
+            if totalEncontrados > 0 then
+                return registrosPorSlot, totalEncontrados
+            end
+        end
+
+        local ahora = os.clock()
+        if not forzarBusqueda and (ahora - ultimoIntentoBusqueda) < 1.2 then
+            return registrosPorSlot, 0
+        end
+        ultimoIntentoBusqueda = ahora
+
+        local mejor = buscarMejorTablaRegistros(slotsPorId)
+        if mejor then
+            cacheTablaRegistros = mejor
+            totalEncontrados = mapear(mejor)
+        end
+
+        return registrosPorSlot, totalEncontrados
+    end
+
+    local function detectarMutacionesCompletas(modelo, extraSrv, regAsset)
+        local mutSet = {}
+        if extraSrv and type(extraSrv.mutSet) == "table" then
+            for k, v in pairs(extraSrv.mutSet) do
+                mutSet[k] = v
+            end
+        end
+
+        local baseNorm = regAsset and normalizar(regAsset.displayName or ""):gsub("%s+", "") or ""
+        local idNorm = regAsset and normalizar(regAsset.id or ""):gsub("%s+", "") or ""
+
+        if modelo then
+            local okA, attrs = pcall(function() return modelo:GetAttributes() end)
+            if okA and type(attrs) == "table" then
+                for k, v in pairs(attrs) do
+                    local kl = string.lower(tostring(k))
+                    local vl = string.lower(tostring(v))
+                    if (kl == "mutation" or kl == "mut" or kl == "variant" or kl == "trait" or kl == "colorvariant")
+                        and vl ~= "" and vl ~= "normal" and vl ~= "none" and vl ~= "default" then
+                        agregarMutacionNombre(tostring(v), mutSet)
+                    elseif (mutacionesMap[kl] or mutacionesMap[kl:gsub("[%s_%-]", "")]) and v == true then
+                        agregarMutacionNombre(tostring(k), mutSet)
+                    end
+                end
+            end
+
+            local okT, tags = pcall(function() return CollectionService:GetTags(modelo) end)
+            if okT and type(tags) == "table" then
+                for _, tg in ipairs(tags) do
+                    local tgl = string.lower(tostring(tg))
+                    local tgSinEsp = tgl:gsub("[%s_%-]", "")
+                    if (mutacionesMap[tgl] or mutacionesMap[tgSinEsp]) and tgSinEsp ~= baseNorm and tgSinEsp ~= idNorm then
+                        agregarMutacionNombre(tostring(tg), mutSet)
+                    end
+                end
+            end
+
+            for _, desc in ipairs(modelo:GetDescendants()) do
+                local dl = string.lower(desc.Name)
+                local dSinEsp = dl:gsub("[%s_%-]", "")
+                if (mutacionesMap[dl] or mutacionesMap[dSinEsp]) and dSinEsp ~= baseNorm and dSinEsp ~= idNorm then
+                    agregarMutacionNombre(desc.Name, mutSet)
+                end
+            end
+        end
+
+        local varianteNombre = nil
+        local varianteMult = 1
+        local mutacionesLista = {}
+        local nombresMostrar = {}
+        local sumaStack = 0
+
+        for k, nom in pairs(mutSet) do
+            if VARIANTES_SET[k] then
+                local mVal = mutacionMultiplicadores[k] or 1
+                if not varianteNombre or mVal > varianteMult then
+                    varianteNombre = VARIANTES_SET[k]
+                    varianteMult = mVal
+                end
+            else
+                local mVal = mutacionMultiplicadores[k] or mutacionMultiplicadores[string.lower(nom)] or 1
+                table.insert(mutacionesLista, nom)
+                sumaStack = sumaStack + (mVal - 1)
+            end
+        end
+
+        table.sort(mutacionesLista)
+
+        if varianteNombre then
+            table.insert(nombresMostrar, varianteNombre)
+        end
+        for _, mNom in ipairs(mutacionesLista) do
+            table.insert(nombresMostrar, mNom)
+        end
+
+        local multAditivo = 1 + (varianteMult - 1) + sumaStack
+        if #nombresMostrar == 0 and extraSrv and extraSrv.mutMult and extraSrv.mutMult > 1 then
+            multAditivo = extraSrv.mutMult
+        end
+
+        local resumenNombre = (#nombresMostrar > 0) and table.concat(nombresMostrar, " + ") or ""
+        return varianteNombre or "", mutacionesLista, resumenNombre, multAditivo
+    end
+
+    local function extraerInfoDeGui(gui)
+        local rateNum = 0
+        local nombreTxt = nil
+        local multNum = nil
+        local pesoKgNum = nil
+
+        for _, lbl in ipairs(gui:GetDescendants()) do
+            if lbl:IsA("TextLabel") or lbl:IsA("TextButton") then
+                local tx = limpiarTexto(lbl.ContentText ~= "" and lbl.ContentText or lbl.Text)
+                if tx ~= "" then
+                    local m = string.match(" " .. tx .. " ", "[^%a][xX]%s*(%d+[%.,]?%d*)")
+                    if m then multNum = tonumber((m:gsub(",", "."))) end
+
+                    local w = string.match(string.lower(tx), "([%d%.,]+)%s*kg")
+                    if w then
+                        local wn = textoANumero(w, true)
+                        if wn > 0 then pesoKgNum = wn end
+                    end
+
+                    local rawR = string.match(tx, "(%$%s*[%d%.,]+%s*[a-zA-Z]*%s*/%s*[sS][eE]?[cC]?)")
+                    if rawR then
+                        local cleanR = rawR:gsub("%s+", ""):gsub("/[sS][eE][cC]$", "/s"):gsub("/[sS]$", "/s")
+                        local n = textoANumero(cleanR, false)
+                        if n > rateNum then
+                            rateNum = n
+                        end
+                    elseif not string.find(tx, "%", 1, true)
+                        and not string.match(tx, "^%$")
+                        and not string.match(string.lower(tx), "^%(?[%d%.,]+%s*kg%)?$")
+                        and #tx >= 3 and #tx <= 42 then
+                        nombreTxt = tx
+                    end
+                end
+            end
+        end
+
+        if rateNum > 0 or pesoKgNum or multNum then
+            return {
+                rateNum = rateNum,
+                nombre = nombreTxt,
+                multNum = multNum,
+                pesoKgNum = pesoKgNum
+            }
+        end
+        return nil
+    end
+
+    local function mapearBillboardsActivos()
+        local mapaPorInstancia = {}
+        local function revisar(cont)
+            if not cont then return end
+            for _, gui in ipairs(cont:GetDescendants()) do
+                if (gui:IsA("BillboardGui") or gui:IsA("SurfaceGui")) and gui.Enabled then
+                    local info = extraerInfoDeGui(gui)
+                    if info then
+                        local target = gui.Adornee or gui.Parent
+                        if target then
+                            mapaPorInstancia[target] = info
+                            local modPadre = target:FindFirstAncestorOfClass("Model")
+                            if modPadre and modPadre ~= workspace then
+                                mapaPorInstancia[modPadre] = info
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        revisar(workspace)
+        local plr = Players.LocalPlayer
+        local pg = plr and plr:FindFirstChild("PlayerGui")
+        revisar(pg)
+        return mapaPorInstancia
+    end
+
+    local function construirKeywordsNorm(orden)
+        local listaKw = {}
+        local vistosKw = {}
+
+        local function agregarKw(rawStr)
+            local n = normalizar(rawStr)
+            if n ~= "" and n ~= "any" and n ~= "all" and not vistosKw[n] then
+                vistosKw[n] = true
+                table.insert(listaKw, n)
+            end
+        end
+
+        if type(orden.keywords) == "table" and #orden.keywords > 0 then
+            for _, k in ipairs(orden.keywords) do
+                agregarKw(k)
+            end
+        elseif orden.pet and orden.pet ~= "" and orden.pet ~= "ALL" and string.upper(tostring(orden.pet)) ~= "ANY" then
+            agregarKw(orden.pet)
+        end
+
+        return listaKw
+    end
+
+    local function coincideConFiltroPagina(candidatosNombre, keywordsNorm)
+        if #keywordsNorm == 0 then
+            return false
+        end
+
+        for _, candRaw in ipairs(candidatosNombre) do
+            local cand = normalizar(candRaw)
+            if cand ~= "" then
+                local candSinEgg = cand:gsub("%s+egg$", "")
+                local candPad = " " .. cand .. " "
+                for _, kw in ipairs(keywordsNorm) do
+                    local kwSinEgg = kw:gsub("%s+egg$", "")
+                    if cand == kw or (candSinEgg ~= "" and candSinEgg == kwSinEgg) then
+                        return true
+                    end
+                    local kwPad = " " .. kw .. " "
+                    if string.find(candPad, kwPad, 1, true) then
+                        return true
+                    end
+                end
+            end
+        end
+
+        return false
+    end
+
+    function SCANNER.escanearMapaSilencioso(orden)
+        inicializarBaseDatosJuego()
+
+        local anyPetMode = (orden.anyPet == true or string.upper(tostring(orden.pet or "")) == "ANY")
+        local keywordsNorm = anyPetMode and {} or construirKeywordsNorm(orden)
+        local minKg = tonumber(orden.minKg) or 0
+        local minMult = tonumber(orden.minMult) or 0
+
+        if not anyPetMode and #keywordsNorm == 0 then
+            return {}
+        end
+
+        local function ejecutarBarrido(forzarBusquedaMem)
+            local encontrados = {}
+            local vistos = {}
+            local bbMapa = mapearBillboardsActivos()
+
+            local areaSlots = workspace:FindFirstChild("AreaEggSlotsClient")
+            local slotsPorId = {}
+            if areaSlots then
+                for _, slot in ipairs(areaSlots:GetChildren()) do
+                    slotsPorId[slot.Name] = slot
+                    local sufijo = string.match(slot.Name, ":(.+)$")
+                    if sufijo and not slotsPorId[sufijo] then
+                        slotsPorId[sufijo] = slot
+                    end
+                    if type(slotIdentityMod) == "table" and type(slotIdentityMod.SlotKey) == "function" then
+                        local okSk, sk = pcall(slotIdentityMod.SlotKey, slot.Name)
+                        if okSk and type(sk) == "string" then
+                            slotsPorId[sk] = slot
+                        end
+                    end
+                end
+            end
+
+            local registrosVivos, totalSrvSync = obtenerRegistrosVivosInstantaneo(slotsPorId, forzarBusquedaMem)
+
+            if areaSlots then
+                for _, slot in ipairs(areaSlots:GetChildren()) do
+                    pcall(function()
+                        local baked = slot:GetAttribute("UG_REPLAY_BAKED_ID")
+                        if type(baked) ~= "string" or baked == "" or vistos[slot] then return end
+
+                        local srvRaw = registrosVivos[slot]
+                        if not estaHuevoVisibleEnMapa(slot, srvRaw) then
+                            return
+                        end
+                        vistos[slot] = true
+
+                        local raw = baked:gsub("^EggModels/", "")
+                        local norm = normalizar(raw)
+                        local reg = dbAssets[norm] or dbAssets[norm:gsub("%s+egg$", "")]
+
+                        local extraSrv = type(srvRaw) == "table" and extraerDatosRecord(srvRaw, reg) or nil
+                        local extraAttr = extraerDatosRecord(slot:GetAttributes(), reg)
+
+                        local tieneSrvReal = extraSrv and (extraSrv.weight or extraSrv.rate or extraSrv.mult or extraSrv.tieneMutaciones)
+                        local tieneAttrReal = extraAttr and (extraAttr.weight or extraAttr.rate or extraAttr.mult or extraAttr.tieneMutaciones)
+                        local datos = tieneSrvReal and extraSrv or (tieneAttrReal and extraAttr or nil)
+
+                        local bbInfo = bbMapa[slot]
+                        if not bbInfo then
+                            for _, desc in ipairs(slot:GetDescendants()) do
+                                if bbMapa[desc] then
+                                    bbInfo = bbMapa[desc]
+                                    break
+                                end
+                            end
+                        end
+
+                        local baseRate = reg and reg.earningRate or 0
+                        local baseWeightKg = reg and reg.baseWeightKg or 0
+                        local ignoreSizeMult = (reg and reg.ignoreSizeMult == true) or false
+                        local varianteNom, mutLista, mutNombre, mutMult = detectarMutacionesCompletas(slot, datos, reg)
+
+                        local multPesoNum = 1.0
+                        local pesoKgNum = baseWeightKg
+                        local precioServer = 0
+
+                        if datos then
+                            if datos.rate and datos.rate > 0 then
+                                precioServer = datos.rate
+                            end
+                            if datos.weight and datos.weight > 0 then
+                                pesoKgNum = datos.weight
+                                if baseWeightKg > 0 then
+                                    multPesoNum = pesoKgNum / baseWeightKg
+                                elseif datos.mult and datos.mult > 0 then
+                                    multPesoNum = datos.mult
+                                end
+                            elseif datos.mult and datos.mult > 0 then
+                                multPesoNum = datos.mult
+                                if baseWeightKg > 0 then
+                                    pesoKgNum = baseWeightKg * multPesoNum
+                                end
+                            end
+                        end
+
+                        local fuente = datos and "SERVER" or "BASE"
+
+                        if bbInfo then
+                            if bbInfo.rateNum and bbInfo.rateNum > 0 then
+                                precioServer = bbInfo.rateNum
+                            end
+                            if bbInfo.multNum and bbInfo.multNum > 0 then
+                                multPesoNum = bbInfo.multNum
+                                if baseWeightKg > 0 and (not datos or not datos.weight) then
+                                    pesoKgNum = baseWeightKg * multPesoNum
+                                end
+                            end
+                            if bbInfo.pesoKgNum and bbInfo.pesoKgNum > 0 then
+                                pesoKgNum = bbInfo.pesoKgNum
+                                fuente = "BILLBOARD"
+                                if baseWeightKg > 0 then
+                                    multPesoNum = pesoKgNum / baseWeightKg
+                                end
+                            end
+                        end
+
+                        local nombreBase = (reg and reg.displayName ~= "" and reg.displayName) or raw
+                        local nombreCompleto = nombreBase
+                        if mutNombre ~= "" then
+                            nombreCompleto = nombreCompleto .. " [" .. mutNombre .. " " .. formatearMult(mutMult) .. "]"
+                        end
+
+                        -- 1) Filtro estricto por el huevo/pet colocado en la página web
+                        if not anyPetMode then
+                            local candidatosNombre = {
+                                nombreBase,
+                                raw,
+                                reg and reg.id or "",
+                                reg and reg.eggName or "",
+                                bbInfo and bbInfo.nombre or ""
+                            }
+                            if not coincideConFiltroPagina(candidatosNombre, keywordsNorm) then
+                                return
+                            end
+                        end
+
+                        -- 2) Filtro por Peso mínimo (Kg) colocado en la página web
+                        if minKg > 0 and pesoKgNum < minKg then
+                            return
+                        end
+
+                        -- 3) Filtro por Multiplicador mínimo (X) colocado en la página web
+                        if minMult > 0 and multPesoNum < minMult then
+                            return
+                        end
+
+                        local kgTxt, kgVal = formatearKgExacto(pesoKgNum)
+                        local multTxt = formatearMult(multPesoNum)
+                        local precioCalc = calcularPrecio37_60(kgVal, baseRate, baseWeightKg, mutMult, ignoreSizeMult)
+
+                        table.insert(encontrados, {
+                            pet = nombreCompleto,
+                            petBase = nombreBase,
+                            kg = kgTxt,
+                            kgNum = kgVal,
+                            baseRate = baseRate,
+                            baseKg = baseWeightKg,
+                            ignoreSizeMult = ignoreSizeMult,
+                            variante = varianteNom,
+                            mutaciones = mutLista,
+                            mutNombre = mutNombre,
+                            mutMult = mutMult,
+                            multiplicador = multTxt,
+                            precioCalc = precioCalc,
+                            precioCalcTxt = formatearPrecio(precioCalc),
+                            precioServer = precioServer,
+                            fuente = fuente,
+                            ruta = slot:GetFullName(),
+                            rawTexto = string.format("%s | %s kg | %s | %s [%s]", nombreCompleto, kgTxt, multTxt, formatearPrecio(precioCalc), fuente),
+                            detalle = orden.zona
+                        })
+                    end)
+                end
+            end
+
+            table.sort(encontrados, function(a, b)
+                return (a.kgNum or 0) > (b.kgNum or 0)
+            end)
+
+            return encontrados, totalSrvSync
+        end
+
+        local resultados, totalSrvSync = ejecutarBarrido(cacheTablaRegistros == nil)
+
+        if #resultados == 0 then
+            local inicio = os.clock()
+            while (os.clock() - inicio) < CONFIG.TiempoEsperaSpawn and #resultados == 0 and RUNTIME.ejecucionActiva do
+                task.wait(0.45)
+                if totalSrvSync == 0 then
+                    cacheTablaRegistros = nil
+                end
+                resultados, totalSrvSync = ejecutarBarrido(totalSrvSync == 0)
+            end
+        end
+
+        return resultados
     end
 end
 
@@ -1521,7 +2128,6 @@ do
         local holgados = {}
         local vistosEnPagina = {}
 
-        -- Siempre priorizamos "Asc" primero para obtener servidores con más espacio y evitar Error 772
         local ordenes = { "Asc", "Desc" }
 
         for _, sortOrd in ipairs(ordenes) do
@@ -1685,7 +2291,6 @@ do
                 return
             end
         elseif RUNTIME.fallosConsecutivosApi >= 2 then
-            -- Respaldo automático si la API pública de Roblox limita peticiones (HTTP 429)
             RUNTIME.fallosConsecutivosApi = 0
             actualizarHUD(
                 "Estado: Salto directo de respaldo...",
@@ -1704,7 +2309,6 @@ do
             return
         end
 
-        -- Vigilante rápido (cada 0.35s) para detectar Error 772 al instante y saltar a otro server
         task.spawn(function()
             local tInicio = os.clock()
             while RUNTIME.saltando and RUNTIME.ejecucionActiva and (os.clock() - tInicio) < 4.5 do
@@ -1738,7 +2342,7 @@ registrarConexion(TeleportService.TeleportInitFailed:Connect(function(jugador, t
         local espera = (teleportResult == Enum.TeleportResult.Flooded) and 2.5 or 0.35
         task.wait(espera)
         if estadoActual.action == "start" and RUNTIME.ejecucionActiva then
-            HOPPER.serverHopSilencioso(estadoActual.anyPet and "CUALQUIER HUEVO (KG)" or estadoActual.pet, false)
+            HOPPER.serverHopSilencioso(describirObjetivoActual(), false)
         end
     end
 end))
@@ -1754,8 +2358,7 @@ esperaNatural()
 NET.procesarComandosControl()
 
 while RUNTIME.ejecucionActiva do
-    local nombrePet = estadoActual.anyPet and "CUALQUIER HUEVO"
-        or (estadoActual.pet == "ALL" and ("Todas (" .. #estadoActual.keywords .. ")") or estadoActual.pet)
+    local nombrePet = describirObjetivoActual()
     local filtroKgTxt = (estadoActual.minKg and estadoActual.minKg > 0) and (" >= " .. tostring(estadoActual.minKg) .. "kg") or ""
     local etiquetaObjetivo = nombrePet .. filtroKgTxt
 
@@ -1772,7 +2375,7 @@ while RUNTIME.ejecucionActiva do
             guardarJsonLocal(CONFIG.Archivos.Stats, stats)
 
             actualizarHUD(
-                "Estado: Analizando KG de huevos...",
+                "Estado: Leyendo memoria KG...",
                 "Objetivo: " .. etiquetaObjetivo,
                 "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos()) .. " | Hallazgos: " .. (stats.encontrados or 0)
             )
@@ -1819,7 +2422,7 @@ while RUNTIME.ejecucionActiva do
                 end
             elseif fueForzado then
                 actualizarHUD(
-                    "Scan manual: 0 huevos con esos KG",
+                    "Scan manual: 0 huevos coincidentes",
                     "Objetivo: " .. etiquetaObjetivo,
                     "Server: " .. string.sub(game.JobId, 1, 8) .. " | Únicos: " .. tostring(HOPPER.contarVisitadosUnicos())
                 )
